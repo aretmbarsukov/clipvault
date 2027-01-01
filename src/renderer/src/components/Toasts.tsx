@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { CircleAlert, CircleCheck, Info, X } from 'lucide-react'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { dismissToast, useStore } from '../store'
@@ -32,7 +33,7 @@ export function Toasts(): ReactNode {
           <div key={id} className="border-line bg-raised flex items-start gap-2.5 rounded-lg border py-2 pr-2 pl-3 shadow-xl shadow-black/40">
             <Icon size={16} strokeWidth={1.75} className={`mt-1 shrink-0 ${COLORS[kind]}`} aria-hidden />
             <p className="min-w-0 flex-1 py-0.5 break-words select-text">{message}</p>
-            <IconButton icon={X} label="Закрити" className="size-6" onClick={() => dismissToast(id)} />
+            <IconButton icon={X} label={t('Закрити')} className="size-6" onClick={() => dismissToast(id)} />
           </div>
         )
       })}

@@ -1,5 +1,6 @@
+import { t, translate } from '@shared/i18n'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { ENCODER_LABELS, ENCODERS, type CleanupPreview, type DeleteMode, type Environment, type Settings } from '@shared/types'
+import { ENCODER_LABELS, ENCODERS, LANGUAGES, type CleanupPreview, type DeleteMode, type Environment, type Settings } from '@shared/types'
 import { shiftTimecodes } from '@shared/timecode-tools'
 import { CHANGELOG } from '../changelog'
 import { api } from '../lib/api'
@@ -51,34 +52,30 @@ function NewProjectModal(): ReactNode {
   }
   return (
     <Modal
-      title="Новий проєкт"
+      title={t('Новий проєкт')}
       onClose={closeModal}
       footer={
         <>
-          <Button kind="ghost" onClick={closeModal}>
-            Скасувати
-          </Button>
-          <Button kind="primary" type="submit" form="new-project" disabled={pending || !name.trim()}>
-            Створити
-          </Button>
+          <Button kind="ghost" onClick={closeModal}>{t('Скасувати')}</Button>
+          <Button kind="primary" type="submit" form="new-project" disabled={pending || !name.trim()}>{t('Створити')}</Button>
         </>
       }
     >
       <form id="new-project" onSubmit={submit} className="space-y-4">
         <label className="block">
-          <span className="text-muted mb-1.5 block text-xs">Назва</span>
+          <span className="text-muted mb-1.5 block text-xs">{t('Назва')}</span>
           <input autoFocus value={name} maxLength={120} onChange={(event) => setName(event.target.value)} className="field" />
         </label>
         <label className="block">
-          <span className="text-muted mb-1.5 block text-xs">Нотатка, необов’язково</span>
-          <input value={note} maxLength={500} placeholder="Трек, BPM, ідея ролика" onChange={(event) => setNote(event.target.value)} className="field" />
+          <span className="text-muted mb-1.5 block text-xs">{t('Нотатка, необов’язково')}</span>
+          <input value={note} maxLength={500} placeholder={t('Трек, BPM, ідея ролика')} onChange={(event) => setNote(event.target.value)} className="field" />
         </label>
         <FolderField
-          label="Папка"
+          label={t('Папка')}
           value={folder}
-          placeholder="Автоматично"
-          hint={folder ? undefined : `Буде створено в ${rootDir}`}
-          pickLabel="Обрати"
+          placeholder={t('Автоматично')}
+          hint={folder ? undefined : t('Буде створено в {0}', rootDir)}
+          pickLabel={t('Обрати')}
           onPick={() => api.pickFolder(folder || rootDir)}
           onChange={setFolder}
         />
@@ -90,12 +87,12 @@ function NewProjectModal(): ReactNode {
 
 function DeleteModeChoice({ mode, onChange }: { mode: DeleteMode; onChange: (mode: DeleteMode) => void }): ReactNode {
   const choices = [
-    { value: 'trash', label: 'Перемістити в Кошик', hint: 'Можна відновити. Місце звільниться після очищення Кошика.' },
-    { value: 'permanent', label: 'Видалити назавжди', hint: 'Місце звільниться одразу. Відновити файли не вийде.' }
+    { value: 'trash', label: t('Перемістити в Кошик'), hint: t('Можна відновити. Місце звільниться після очищення Кошика.') },
+    { value: 'permanent', label: t('Видалити назавжди'), hint: t('Місце звільниться одразу. Відновити файли не вийде.') }
   ] as const
   return (
     <fieldset className="mt-4 space-y-2">
-      <legend className="sr-only">Спосіб видалення</legend>
+      <legend className="sr-only">{t('Спосіб видалення')}</legend>
       {choices.map(({ value, label, hint }) => (
         <label
           key={value}
@@ -124,7 +121,7 @@ function usePreview(ids: string[]): { preview: CleanupPreview | null; failed: st
 
 const ForeignNote = ({ count }: { count: number }): ReactNode =>
   count > 0 && (
-    <p className="text-muted mt-2">У папці є ще {files(count)}, що не є кліпами. Вони залишаться на місці.</p>
+    <p className="text-muted mt-2">{t('У папці є ще {0}, що не є кліпами. Вони залишаться на місці.', files(count))}</p>
   )
 
 function CleanupModal({ projectIds, bulk }: { projectIds: string[]; bulk: boolean }): ReactNode {
@@ -134,19 +131,17 @@ function CleanupModal({ projectIds, bulk }: { projectIds: string[]; bulk: boolea
   const confirm = (): Promise<void> =>
     perform(async () => {
       await api.cleanup(projectIds, mode)
-      toast(mode === 'trash' ? `${files(preview?.files ?? 0)} у Кошику` : `Звільнено ${formatBytes(preview?.bytes ?? 0)}`)
+      toast(mode === 'trash' ? t('{0} у Кошику', files(preview?.files ?? 0)) : t('Звільнено {0}', formatBytes(preview?.bytes ?? 0)))
     })
   return (
     <Modal
-      title={bulk ? 'Очистити всі завершені' : 'Очистити ісходники'}
+      title={bulk ? t('Очистити всі завершені') : t('Очистити ісходники')}
       onClose={closeModal}
       footer={
         <>
-          <Button kind="ghost" onClick={closeModal}>
-            Скасувати
-          </Button>
+          <Button kind="ghost" onClick={closeModal}>{t('Скасувати')}</Button>
           <Button kind="danger" disabled={pending || !preview?.files} onClick={() => void confirm()}>
-            {pending ? 'Видаляється…' : mode === 'trash' ? 'Перемістити в Кошик' : 'Видалити назавжди'}
+            {pending ? t('Видаляється…') : mode === 'trash' ? t('Перемістити в Кошик') : t('Видалити назавжди')}
           </Button>
         </>
       }
@@ -154,11 +149,11 @@ function CleanupModal({ projectIds, bulk }: { projectIds: string[]; bulk: boolea
       {preview ? (
         <>
           <p>
-            Буде видалено{' '}
+            {t('Буде видалено')}{' '}
             <strong className="font-semibold tabular-nums">
               {files(preview.files)} ({formatBytes(preview.bytes)})
             </strong>
-            . Посилання, таймкоди й нотатки залишаться, тож кліпи можна буде завантажити знову.
+            {t('. Посилання, таймкоди й нотатки залишаться, тож кліпи можна буде завантажити знову.')}
           </p>
           {bulk && (
             <ul className="border-line divide-line mt-3 max-h-44 divide-y overflow-y-auto rounded-lg border">
@@ -174,7 +169,7 @@ function CleanupModal({ projectIds, bulk }: { projectIds: string[]; bulk: boolea
           <DeleteModeChoice mode={mode} onChange={setMode} />
         </>
       ) : (
-        !failed && <p className="text-muted">Рахуємо файли…</p>
+        !failed && <p className="text-muted">{t('Рахуємо файли…')}</p>
       )}
       <ErrorText text={failed ?? error} />
     </Modal>
@@ -189,29 +184,27 @@ function DeleteProjectModal({ projectId }: { projectId: string }): ReactNode {
   if (!project) return null
   return (
     <Modal
-      title="Видалити проєкт повністю"
+      title={t('Видалити проєкт повністю')}
       onClose={closeModal}
       footer={
         <>
-          <Button kind="ghost" onClick={closeModal}>
-            Скасувати
-          </Button>
+          <Button kind="ghost" onClick={closeModal}>{t('Скасувати')}</Button>
           <Button
             kind="danger"
             disabled={pending || !preview}
             onClick={() => void perform(async () => {
               await api.deleteProject(projectId, mode)
-              toast('Проєкт видалено')
+              toast(t('Проєкт видалено'))
             })}
           >
-            {pending ? 'Видаляється…' : 'Видалити проєкт'}
+            {pending ? t('Видаляється…') : t('Видалити проєкт')}
           </Button>
         </>
       }
     >
       <p>
-        «{project.name}» зникне зі списку разом із посиланнями, таймкодами й нотаткою. Це не можна скасувати.
-        {preview && preview.files > 0 && ` Також буде видалено ${files(preview.files)} (${formatBytes(preview.bytes)}).`}
+        {t('«{0}» зникне зі списку разом із посиланнями, таймкодами й нотаткою. Це не можна скасувати.', project.name)}
+        {preview && preview.files > 0 && t(' Також буде видалено {0} ({1}).', files(preview.files), formatBytes(preview.bytes))}
       </p>
       {preview && <ForeignNote count={preview.foreignFiles} />}
       {preview && preview.files > 0 && <DeleteModeChoice mode={mode} onChange={setMode} />}
@@ -221,9 +214,9 @@ function DeleteProjectModal({ projectId }: { projectId: string }): ReactNode {
 }
 
 function encoderHint(environment: Environment | null): string {
-  if (!environment?.encoder) return 'Кожен енкодер перевіряється коротким тестом. Якщо відеокарта не впорається, кліп закодує процесор.'
-  const color = environment.toneMapping ? '' : ' У цьому ffmpeg немає zscale, тому кольори HDR-кліпів будуть неточними.'
-  return `Зараз працює: ${ENCODER_LABELS[environment.encoder]}. Якщо відеокарта не впорається, кліп закодує процесор.${color}`
+  if (!environment?.encoder) return t('Кожен енкодер перевіряється коротким тестом. Якщо відеокарта не впорається, кліп закодує процесор.')
+  const color = environment.toneMapping ? '' : t(' У цьому ffmpeg немає zscale, тому кольори HDR-кліпів будуть неточними.')
+  return t('Зараз працює: {0}. Якщо відеокарта не впорається, кліп закодує процесор.{1}', ENCODER_LABELS[environment.encoder], color)
 }
 
 function SettingsModal(): ReactNode {
@@ -240,7 +233,7 @@ function SettingsModal(): ReactNode {
   const save = (): Promise<void> =>
     perform(async () => {
       await updateSettings(draft)
-      toast('Налаштування збережено')
+      toast(t('Налаштування збережено'))
       if (draft.ytDlpPath !== saved.ytDlpPath || draft.ffmpegPath !== saved.ffmpegPath || draft.encoder !== saved.encoder) {
         void checkEnvironment()
       }
@@ -248,75 +241,70 @@ function SettingsModal(): ReactNode {
 
   return (
     <Modal
-      title="Налаштування"
+      title={t('Налаштування')}
       width={620}
       onClose={closeModal}
       footer={
         <>
-          <Button kind="ghost" onClick={closeModal}>
-            Скасувати
-          </Button>
-          <Button kind="primary" disabled={pending} onClick={() => void save()}>
-            Зберегти
-          </Button>
+          <Button kind="ghost" onClick={closeModal}>{t('Скасувати')}</Button>
+          <Button kind="primary" disabled={pending} onClick={() => void save()}>{t('Зберегти')}</Button>
         </>
       }
     >
-      <h3 className="mb-2 font-medium">Програми</h3>
+      <Select label={t('Мова')} value={draft.language} options={LANGUAGES} onChange={(language) => patch({ language })} />
+      <h3 className="mt-7 mb-2 font-medium">{t('Програми')}</h3>
       <EnvironmentList />
       <div className="mt-3 space-y-4">
         <FolderField
-          label="Шлях до yt-dlp.exe"
+          label={t('Шлях до yt-dlp.exe')}
           value={draft.ytDlpPath}
-          placeholder="Автоматично, з PATH"
-          pickLabel="Обрати"
-          onPick={() => api.pickExecutable('Оберіть yt-dlp.exe')}
+          placeholder={t('Автоматично, з PATH')}
+          pickLabel={t('Обрати')}
+          onPick={() => api.pickExecutable(t('Оберіть yt-dlp.exe'))}
           onChange={(ytDlpPath) => patch({ ytDlpPath })}
         />
         <FolderField
-          label="Шлях до ffmpeg.exe"
+          label={t('Шлях до ffmpeg.exe')}
           value={draft.ffmpegPath}
-          placeholder="Автоматично, з PATH"
-          pickLabel="Обрати"
-          onPick={() => api.pickExecutable('Оберіть ffmpeg.exe')}
+          placeholder={t('Автоматично, з PATH')}
+          pickLabel={t('Обрати')}
+          onPick={() => api.pickExecutable(t('Оберіть ffmpeg.exe'))}
           onChange={(ffmpegPath) => patch({ ffmpegPath })}
         />
       </div>
 
-      <h3 className="mt-7 mb-3 font-medium">Кодування відео</h3>
+      <h3 className="mt-7 mb-3 font-medium">{t('Кодування відео')}</h3>
       <Select
-        label="Енкодер H.264"
+        label={t('Енкодер H.264')}
         value={draft.encoder}
         options={ENCODERS}
         hint={encoderHint(draft.encoder === saved.encoder ? environment : null)}
         onChange={(encoder) => patch({ encoder })}
       />
 
-      <h3 className="mt-7 mb-3 font-medium">Сховище</h3>
+      <h3 className="mt-7 mb-3 font-medium">{t('Сховище')}</h3>
       <FolderField
-        label="Коренева папка для проєктів"
+        label={t('Коренева папка для проєктів')}
         value={draft.rootDir}
-        hint="Діє для нових проєктів. Наявні залишаються у своїх папках."
-        pickLabel="Обрати"
+        hint={t('Діє для нових проєктів. Наявні залишаються у своїх папках.')}
+        pickLabel={t('Обрати')}
         onPick={() => api.pickFolder(draft.rootDir)}
         onChange={(rootDir) => patch({ rootDir })}
       />
       <div className="mt-4 flex items-center justify-between gap-4">
         <p className="text-muted">
-          {finished.length ? `Завершені проєкти займають ${formatBytes(finishedBytes)}` : 'Немає завершених проєктів із файлами'}
+          {finished.length ? t('Завершені проєкти займають {0}', formatBytes(finishedBytes)) : t('Немає завершених проєктів із файлами')}
         </p>
         <Button
           disabled={!finished.length}
           onClick={() => openModal({ type: 'cleanup', projectIds: finished.map((p) => p.id), bulk: true })}
-        >
-          Очистити всі завершені
-        </Button>
+        >{t('Очистити всі завершені')}</Button>
       </div>
 
-      <h3 className="mt-7 mb-3 font-medium">Завантаження у нових проєктах</h3>
+      <h3 className="mt-7 mb-3 font-medium">{t('Завантаження у нових проєктах')}</h3>
       <OptionsForm value={draft.defaults} onChange={(value) => patch({ defaults: { ...draft.defaults, ...value } })} />
 
-      <h3 className="mt-7 mb-2 font-medium">Оновлення</h3>
+      <h3 className="mt-7 mb-2 font-medium">{t('Оновлення')}</h3>
       <UpdateRow />
       <ErrorText text={error} />
     </Modal>
@@ -327,24 +315,20 @@ function UpdateRow(): ReactNode {
   const update = useStore((s) => s.update)
   if (!update) return null
   const text = {
-    unsupported: 'ця версія не оновлюється сама, потрібен інсталятор',
-    idle: 'встановлено останню',
-    checking: 'перевіряємо…',
-    downloading: `завантажується ${update.newVersion}…`,
-    ready: `${update.newVersion} встановиться після закриття`,
-    error: 'не вдалося перевірити оновлення'
+    unsupported: t('ця версія не оновлюється сама, потрібен інсталятор'),
+    idle: t('встановлено останню'),
+    checking: t('перевіряємо…'),
+    downloading: t('завантажується {0}…', update.newVersion),
+    ready: t('{0} встановиться після закриття', update.newVersion),
+    error: t('не вдалося перевірити оновлення')
   }[update.status]
   return (
     <div className="flex min-h-8 items-center justify-between gap-4">
-      <p className="text-muted">
-        Версія {update.currentVersion}, {text}
-      </p>
+      <p className="text-muted">{t('Версія {0}, {1}', update.currentVersion, text)}</p>
       <div className="flex gap-2">
-        <Button kind="ghost" onClick={() => openModal({ type: 'whatsNew' })}>
-          Що нового
-        </Button>
+        <Button kind="ghost" onClick={() => openModal({ type: 'whatsNew' })}>{t('Що нового')}</Button>
         {(update.status === 'idle' || update.status === 'error') && (
-          <Button onClick={() => void api.checkForUpdates()}>Перевірити</Button>
+          <Button onClick={() => void api.checkForUpdates()}>{t('Перевірити')}</Button>
         )}
       </div>
     </div>
@@ -352,27 +336,32 @@ function UpdateRow(): ReactNode {
 }
 
 function WhatsNewModal(): ReactNode {
-  const latest = CHANGELOG[0]
-  if (!latest) return null
   return (
     <Modal
-      title={`Що нового у версії ${latest.version}`}
+      title={t('Що нового')}
       width={520}
       onClose={closeModal}
       footer={
         <Button kind="primary" onClick={closeModal}>
-          Зрозуміло
+          {t('Зрозуміло')}
         </Button>
       }
     >
-      <dl className="space-y-3.5">
-        {latest.items.map(({ title, text }) => (
-          <div key={title}>
-            <dt className="font-medium">{title}</dt>
-            <dd className="text-muted">{text}</dd>
-          </div>
+      <div className="space-y-6">
+        {CHANGELOG.map(({ version, items }) => (
+          <section key={version}>
+            <h3 className="text-muted mb-2 text-xs">{t('Версія {0}', version)}</h3>
+            <dl className="space-y-3.5">
+              {items.map(({ title, text }) => (
+                <div key={title}>
+                  <dt className="font-medium">{translate(title)}</dt>
+                  <dd className="text-muted">{t(text)}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
         ))}
-      </dl>
+      </div>
     </Modal>
   )
 }
@@ -389,25 +378,21 @@ function ShiftModal({ projectId, sourceId }: { projectId: string; sourceId: stri
     void editTimecodes(projectId, source, (text) => shiftTimecodes(text, ms(start), ms(end), duration)).then((ok) => ok && closeModal())
   }
   const fields = [
-    { label: 'Початок, с', value: start, set: setStart },
-    { label: 'Кінець, с', value: end, set: setEnd }
+    { label: t('Початок, с'), value: start, set: setStart },
+    { label: t('Кінець, с'), value: end, set: setEnd }
   ]
   return (
     <Modal
-      title="Зсунути або розширити всі відрізки"
+      title={t('Зсунути або розширити всі відрізки')}
       onClose={closeModal}
       footer={
         <>
-          <Button kind="ghost" onClick={closeModal}>
-            Скасувати
-          </Button>
-          <Button kind="primary" type="submit" form="shift">
-            Застосувати
-          </Button>
+          <Button kind="ghost" onClick={closeModal}>{t('Скасувати')}</Button>
+          <Button kind="primary" type="submit" form="shift">{t('Застосувати')}</Button>
         </>
       }
     >
-      <p className="text-muted">Мінус зсуває раніше, плюс пізніше. Наприклад, −1 і 1 додають по секунді запасу з обох боків.</p>
+      <p className="text-muted">{t('Мінус зсуває раніше, плюс пізніше. Наприклад, −1 і 1 додають по секунді запасу з обох боків.')}</p>
       <form id="shift" onSubmit={apply} className="mt-4 grid grid-cols-2 gap-4">
         {fields.map(({ label, value, set }) => (
           <label key={label} className="block">
@@ -428,9 +413,7 @@ function ConfirmModal({ title, body, actions }: Extract<ModalState, { type: 'con
       onClose={closeModal}
       footer={
         <>
-          <Button kind="ghost" onClick={closeModal}>
-            Скасувати
-          </Button>
+          <Button kind="ghost" onClick={closeModal}>{t('Скасувати')}</Button>
           {actions.map((action) => (
             <Button key={action.label} kind={action.kind} disabled={pending} onClick={() => void perform(action.run)}>
               {action.label}

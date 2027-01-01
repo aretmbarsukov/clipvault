@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { ChevronDown, ChevronRight, CopyPlus, Download, Ellipsis, FolderOpen, Pencil, Plus, RotateCw, Square, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { formatTime, parseTimecodes } from '@shared/timecodes'
@@ -21,7 +22,7 @@ function Title({ project, editing, setEditing }: { project: Project; editing: bo
       <h1 className="min-w-0">
         <button
           type="button"
-          title="Перейменувати"
+          title={t('Перейменувати')}
           onClick={() => setEditing(true)}
           className="hover:bg-raised -mx-1.5 block max-w-full truncate rounded-md px-1.5 text-left text-xl leading-8 font-semibold transition-colors"
         >
@@ -40,7 +41,7 @@ function Title({ project, editing, setEditing }: { project: Project; editing: bo
       autoFocus
       defaultValue={project.name}
       maxLength={120}
-      aria-label="Назва проєкту"
+      aria-label={t('Назва проєкту')}
       onBlur={(event) => save(event.target.value)}
       onKeyDown={(event) => {
         if (event.key === 'Enter') event.currentTarget.blur()
@@ -65,7 +66,7 @@ function Header({ project, busy }: { project: Project; busy: boolean }): ReactNo
     else void attempt(() => api.updateProject(project.id, { status }))
   }
   const duplicate = (): Promise<boolean> =>
-    attempt(async () => selectProject((await api.duplicateProject(project.id)).id), 'Проєкт продубльовано')
+    attempt(async () => selectProject((await api.duplicateProject(project.id)).id), t('Проєкт продубльовано'))
 
   return (
     <header className="border-line shrink-0 border-b px-8 pb-4">
@@ -77,37 +78,33 @@ function Header({ project, busy }: { project: Project; busy: boolean }): ReactNo
           <div className="flex items-center gap-2">
             <Menu
               trigger={(toggle, open) => (
-                <Button aria-haspopup="menu" aria-expanded={open} title="Змінити статус" disabled={busy} onClick={toggle}>
+                <Button aria-haspopup="menu" aria-expanded={open} title={t('Змінити статус')} disabled={busy} onClick={toggle}>
                   <span className={`size-1.5 rounded-full ${STATUS[project.status].dot}`} aria-hidden />
-                  <span className={project.status === 'done' ? 'text-ok' : ''}>{STATUS[project.status].label}</span>
+                  <span className={project.status === 'done' ? 'text-ok' : ''}>{t(STATUS[project.status].label)}</span>
                   <ChevronDown size={14} className="text-faint -mr-1" aria-hidden />
                 </Button>
               )}
               items={(['active', 'done', 'cleaned'] as const).map((status) => ({
-                label: STATUS[status].label,
+                label: t(STATUS[status].label),
                 checked: status === project.status,
                 onSelect: () => setStatus(status)
               }))}
             />
-            <Button icon={FolderOpen} title={project.folder} onClick={() => void attempt(() => api.openProjectFolder(project.id))}>
-              Відкрити папку
-            </Button>
+            <Button icon={FolderOpen} title={project.folder} onClick={() => void attempt(() => api.openProjectFolder(project.id))}>{t('Відкрити папку')}</Button>
             <Button
               icon={Trash2}
               disabled={busy || !hasFiles}
               onClick={() => openModal({ type: 'cleanup', projectIds: [project.id], bulk: false })}
-            >
-              Очистити ісходники
-            </Button>
+            >{t('Очистити ісходники')}</Button>
             <Menu
               trigger={(toggle, open) => (
-                <IconButton icon={Ellipsis} label="Інші дії" aria-haspopup="menu" aria-expanded={open} className="size-8" onClick={toggle} />
+                <IconButton icon={Ellipsis} label={t('Інші дії')} aria-haspopup="menu" aria-expanded={open} className="size-8" onClick={toggle} />
               )}
               items={[
-                { label: 'Перейменувати', icon: Pencil, onSelect: () => setEditing(true) },
-                { label: 'Дублювати проєкт', icon: CopyPlus, onSelect: () => void duplicate() },
+                { label: t('Перейменувати'), icon: Pencil, onSelect: () => setEditing(true) },
+                { label: t('Дублювати проєкт'), icon: CopyPlus, onSelect: () => void duplicate() },
                 {
-                  label: 'Видалити проєкт повністю',
+                  label: t('Видалити проєкт повністю'),
                   icon: Trash2,
                   danger: true,
                   onSelect: () => openModal({ type: 'deleteProject', projectId: project.id })
@@ -120,8 +117,8 @@ function Header({ project, busy }: { project: Project; busy: boolean }): ReactNo
           <input
             value={note}
             maxLength={500}
-            placeholder="Нотатка: трек, BPM, ідея ролика"
-            aria-label="Нотатка"
+            placeholder={t('Нотатка: трек, BPM, ідея ролика')}
+            aria-label={t('Нотатка')}
             onChange={(event) => {
               setNote(event.target.value)
               void attempt(() => api.updateProject(project.id, { note: event.target.value }))
@@ -130,10 +127,10 @@ function Header({ project, busy }: { project: Project; busy: boolean }): ReactNo
           />
           <p
             className="text-faint shrink-0 text-xs tabular-nums"
-            title={`Створено: ${formatDateTime(project.createdAt)}\nОновлено: ${formatDateTime(project.updatedAt)}`}
+            title={t('Створено: {0}\nОновлено: {1}', formatDateTime(project.createdAt), formatDateTime(project.updatedAt))}
           >
-            <span className="text-muted">{formatBytes(project.stats.bytes)}</span>, {files(project.stats.files)} · створено{' '}
-            {formatDate(project.createdAt)} · оновлено {formatDate(project.updatedAt)}
+            <span className="text-muted">{formatBytes(project.stats.bytes)}</span>, {files(project.stats.files)}{' '}{t('· створено')}{' '}
+            {formatDate(project.createdAt)}{' '}{t('· оновлено')}{' '}{formatDate(project.updatedAt)}
           </p>
         </div>
       </div>
@@ -152,7 +149,7 @@ function OptionsSection({ project, busy }: { project: Project; busy: boolean }):
         className="flex w-full items-center gap-2.5 rounded-xl px-4 py-3 text-left"
       >
         <ChevronRight size={15} className={`text-muted shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden />
-        <span className="shrink-0 font-medium">Налаштування завантаження</span>
+        <span className="shrink-0 font-medium">{t('Налаштування завантаження')}</span>
         <span className="text-muted min-w-0 flex-1 truncate text-right text-xs">{!open && describeOptions(project.options)}</span>
       </button>
       {open && (
@@ -184,12 +181,12 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
     if (!ready) return void startDownloads(project, 'all')
     openModal({
       type: 'confirm',
-      title: 'Частина кліпів уже на диску',
-      body: `Готово ${ready} з ${clips.length}. Перекачування замінить готові файли новими, з поточними налаштуваннями.`,
+      title: t('Частина кліпів уже на диску'),
+      body: t('Готово {0} з {1}. Перекачування замінить готові файли новими, з поточними налаштуваннями.', ready, clips.length),
       actions: [
-        { label: 'Перекачати все', kind: 'secondary', run: () => startDownloads(project, 'all') },
+        { label: t('Перекачати все'), kind: 'secondary', run: () => startDownloads(project, 'all') },
         ...(missing
-          ? [{ label: `Докачати ${clipsCount(missing)}`, kind: 'primary' as const, run: () => startDownloads(project, 'missing') }]
+          ? [{ label: t('Докачати {0}', clipsCount(missing)), kind: 'primary' as const, run: () => startDownloads(project, 'missing') }]
           : [])
       ]
     })
@@ -201,37 +198,29 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
         <p className="min-w-0 tabular-nums" aria-live="polite">
           {remaining > 0 ? (
             <>
-              {activeProjectId === project.id ? 'Завантажується' : 'Чекає на інший проєкт'}
-              <span className="text-muted">, залишилося {clipsCount(remaining)}</span>
+              {activeProjectId === project.id ? t('Завантажується') : t('Чекає на інший проєкт')}
+              <span className="text-muted">{t(', залишилося {0}', clipsCount(remaining))}</span>
             </>
           ) : segments ? (
             <>
               {segmentsCount(segments)}
-              <span className="text-muted">, разом {formatTime(totalMs)}</span>
-              {noUrl && <span className="text-muted">. Додайте посилання на відео</span>}
+              <span className="text-muted">{t(', разом {0}', formatTime(totalMs))}</span>
+              {noUrl && <span className="text-muted">{t('. Додайте посилання на відео')}</span>}
             </>
           ) : (
-            <span className="text-faint">Ще немає відрізків для завантаження</span>
+            <span className="text-faint">{t('Ще немає відрізків для завантаження')}</span>
           )}
-          {issues > 0 && !remaining && <span className="text-bad">, рядків з помилкою: {issues}</span>}
+          {issues > 0 && !remaining && <span className="text-bad">{t(', рядків з помилкою: {0}', issues)}</span>}
         </p>
         <div className="flex gap-2">
           {remaining > 0 ? (
-            <Button icon={Square} onClick={() => void attempt(() => api.stopDownloads(project.id))}>
-              Зупинити
-            </Button>
+            <Button icon={Square} onClick={() => void attempt(() => api.stopDownloads(project.id))}>{t('Зупинити')}</Button>
           ) : project.status === 'cleaned' ? (
-            <Button kind="primary" icon={RotateCw} disabled={!clips.length} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>
-              Завантажити знову
-            </Button>
+            <Button kind="primary" icon={RotateCw} disabled={!clips.length} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>{t('Завантажити знову')}</Button>
           ) : (
             <>
-              <Button disabled={!missing || (!ready && !clips.some((c) => c.error))} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>
-                Докачати пропущені / помилкові
-              </Button>
-              <Button kind="primary" icon={Download} disabled={!clips.length} title="Ctrl+Enter" onClick={downloadAll}>
-                Скачати все
-              </Button>
+              <Button disabled={!missing || (!ready && !clips.some((c) => c.error))} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>{t('Докачати пропущені / помилкові')}</Button>
+              <Button kind="primary" icon={Download} disabled={!clips.length} title="Ctrl+Enter" onClick={downloadAll}>{t('Скачати все')}</Button>
             </>
           )}
         </div>
@@ -250,9 +239,7 @@ function TaskBar({ projectId }: { projectId: string }): ReactNode {
           {task.label}
           {task.percent === null ? '…' : ` (${Math.round(task.percent)}%)`}
         </p>
-        <Button kind="ghost" className="h-7" onClick={() => void attempt(() => api.cancelTask())}>
-          Скасувати
-        </Button>
+        <Button kind="ghost" className="h-7" onClick={() => void attempt(() => api.cancelTask())}>{t('Скасувати')}</Button>
       </div>
       <span className="bg-fg absolute bottom-0 left-0 h-px transition-[width] duration-300" style={{ width: `${task.percent ?? 0}%` }} />
     </div>
@@ -277,9 +264,7 @@ export function ProjectView({ project }: { project: Project }): ReactNode {
           {project.sources.map((source, index) => (
             <SourceCard key={source.id} projectId={project.id} source={source} index={index} total={project.sources.length} locked={busy} />
           ))}
-          <Button kind="ghost" icon={Plus} className="-ml-2" onClick={() => void attempt(() => api.addSource(project.id, ''))}>
-            Додати відео
-          </Button>
+          <Button kind="ghost" icon={Plus} className="-ml-2" onClick={() => void attempt(() => api.addSource(project.id, ''))}>{t('Додати відео')}</Button>
           <OptionsSection project={project} busy={busy} />
           <div ref={clips} className="scroll-mt-4 pt-3 pb-4">
             <ClipList project={project} />

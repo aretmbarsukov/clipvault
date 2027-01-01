@@ -1,3 +1,4 @@
+import { t, type TextKey } from '@shared/i18n'
 import type { CookiesBrowser, DownloadOptions, VideoMeta } from '@shared/types'
 
 function commonArgs(cookies: CookiesBrowser, ffmpegPath: string): string[] {
@@ -140,7 +141,7 @@ export function parseMeta(json: string): VideoMeta {
     return size.width * size.height > best.width * best.height ? size : best
   }, { width: 0, height: 0 })
   return {
-    title: text('title') || 'Без назви',
+    title: text('title') || t('Без назви'),
     channel: text('channel') || text('uploader'),
     durationSec: typeof data.duration === 'number' ? data.duration : null,
     thumbnail: text('thumbnail').startsWith('https://') ? text('thumbnail') : null,
@@ -157,7 +158,7 @@ export interface ExplainedError {
   fatal: boolean
 }
 
-const KNOWN_ERRORS: [RegExp, string, boolean][] = [
+const KNOWN_ERRORS: [RegExp, TextKey, boolean][] = [
   [/no space left|not enough space|enospc|there is not enough space on the disk/i, 'На диску закінчилося місце', true],
   [/could not copy .*cookie|permission denied.*cookies/i, 'Браузер блокує файл cookies. Повністю закрийте його або оберіть Firefox', true],
   [/failed to decrypt|dpapi/i, 'Chrome та Edge шифрують cookies, і yt-dlp не може їх прочитати. Увійдіть у YouTube через Firefox і оберіть його', true],
@@ -177,9 +178,9 @@ const KNOWN_ERRORS: [RegExp, string, boolean][] = [
 
 export function explainError(lines: string[]): ExplainedError {
   const text = lines.join('\n')
-  for (const [pattern, message, fatal] of KNOWN_ERRORS) if (pattern.test(text)) return { message, fatal }
+  for (const [pattern, message, fatal] of KNOWN_ERRORS) if (pattern.test(text)) return { message: t(message), fatal }
   const last = lines.findLast((line) => /^error/i.test(line)) ?? lines.at(-1) ?? ''
-  return { message: last.replace(/^ERROR:\s*/i, '').slice(0, 300) || 'Невідома помилка, подробиці в лозі', fatal: false }
+  return { message: last.replace(/^ERROR:\s*/i, '').slice(0, 300) || t('Невідома помилка, подробиці в лозі'), fatal: false }
 }
 
 /** ffmpeg закінчує загальним «Conversion failed!», а справжня причина стоїть вище. */

@@ -1,3 +1,4 @@
+import { setLanguage, t } from '@shared/i18n'
 import { create } from 'zustand'
 import type { AppEvent, Environment, LogLine, Project, QueueState, Settings, Source, TaskState, UpdateState } from '@shared/types'
 import { parseYouTubeId, watchUrl } from '@shared/youtube'
@@ -112,7 +113,12 @@ export async function checkEnvironment(): Promise<void> {
 }
 
 export async function updateSettings(patch: Partial<Settings>): Promise<void> {
-  set({ settings: await api.updateSettings(patch) })
+  const previous = get().settings?.language
+  const settings = await api.updateSettings(patch)
+  setLanguage(settings.language)
+  set({ settings })
+  // Пояснення до програм складає main, тому після зміни мови просимо їх заново.
+  if (settings.language !== previous) void checkEnvironment()
 }
 
 /** Змінює таймкоди інструментом і оновлює текст у полі. */
@@ -128,16 +134,16 @@ export async function addLinks(text: string): Promise<void> {
   const ids = [...new Set(text.split(/\s+/).map(parseYouTubeId).filter((id) => id !== null))].slice(0, 10)
   if (!ids.length) return
   const { selectedId } = get()
-  if (!selectedId) return toast('Спершу створіть проєкт, а потім вставте посилання', 'info')
+  if (!selectedId) return toast(t('Спершу створіть проєкт, а потім вставте посилання'), 'info')
   await attempt(async () => {
     for (const id of ids) await api.addSource(selectedId, watchUrl(id))
-  }, ids.length === 1 ? 'Відео додано' : `Додано відео: ${ids.length}`)
+  }, ids.length === 1 ? t('Відео додано') : t('Додано відео: {0}', ids.length))
 }
 
 export async function startDownloads(project: Project, mode: 'missing' | 'all'): Promise<void> {
   await attempt(async () => {
     const count = await api.startDownloads(project.id, mode)
-    if (!count) toast('Немає кліпів для завантаження', 'info')
+    if (!count) toast(t('Немає кліпів для завантаження'), 'info')
   })
 }
 
@@ -193,6 +199,7 @@ function handleEvent(event: AppEvent): void {
 export async function initialize(): Promise<void> {
   window.clipvault.onEvent(handleEvent)
   const { notice, ...snapshot } = await api.getSnapshot()
+  setLanguage(snapshot.settings.language)
   set({ ...snapshot, selectedId: snapshot.projects[0]?.id ?? null, ready: true })
   if (notice) toast(notice, 'info')
   if (snapshot.projects[0]) selectProject(snapshot.projects[0].id)

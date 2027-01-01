@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { ChevronRight, Trash2 } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { clearLogs, useStore } from '../store'
@@ -27,13 +28,13 @@ export function LogPanel(): ReactNode {
           className="text-muted hover:text-fg flex h-full min-w-0 flex-1 items-center gap-2 text-left text-xs transition-colors"
         >
           <ChevronRight size={14} className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden />
-          Лог терміналу
+          {t('Лог терміналу')}
           {!open && <span className="text-faint ml-2 truncate font-mono text-[11px]">{logs.at(-1)?.text}</span>}
         </button>
         {open && (
           <>
             <CopyButton text={logs.map((l) => l.text).join('\n')} />
-            <IconButton icon={Trash2} label="Очистити лог" disabled={!logs.length} onClick={clearLogs} />
+            <IconButton icon={Trash2} label={t('Очистити лог')} disabled={!logs.length} onClick={clearLogs} />
           </>
         )}
       </div>
@@ -45,12 +46,12 @@ export function LogPanel(): ReactNode {
         >
           {logs.length ? (
             logs.map((line) => (
-              <div key={line.id} className={/^ERROR|^▸ Помилка/.test(line.text) ? 'text-bad' : line.text.startsWith('▸') ? 'text-fg' : ''}>
+              <div key={line.id} className={/^ERROR|^▸ (Помилка|Ошибка)/.test(line.text) ? 'text-bad' : line.text.startsWith('▸') ? 'text-fg' : ''}>
                 {line.text}
               </div>
             ))
           ) : (
-            <p className="text-faint">Тут з’явиться вивід yt-dlp та ffmpeg.</p>
+            <p className="text-faint">{t('Тут з’явиться вивід yt-dlp та ffmpeg.')}</p>
           )}
         </div>
       )}

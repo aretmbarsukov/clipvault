@@ -1,3 +1,4 @@
+import { t, type TextKey } from '@shared/i18n'
 import { Combine, Download, FolderSearch, GripVertical, Play, RotateCw, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { codecLabel, compatibilityIssues, resolutionLabel } from '@shared/media'
@@ -8,7 +9,7 @@ import { allClips, formatBytes } from '../lib/format'
 import { attempt, openModal, progressKey, useStore } from '../store'
 import { Button, IconButton } from './ui'
 
-const LABELS: Record<Clip['status'], string> = {
+const LABELS: Record<Clip['status'], TextKey> = {
   idle: 'Не завантажено',
   queued: 'В черзі',
   downloading: 'Завантаження',
@@ -44,23 +45,19 @@ function MediaBadges({ media, colorWarning }: { media: MediaInfo; colorWarning: 
   return (
     <span className="flex flex-wrap gap-1">
       <Badge title={`${media.width}×${media.height}`}>{resolutionLabel(media)}</Badge>
-      <Badge title={media.audioCodec ? `Звук: ${media.audioCodec.toUpperCase()}` : 'Без звуку'}>{codecLabel(media)}</Badge>
-      {media.fps > 0 && <Badge title={`${media.fps} кадрів за секунду`}>{Math.round(media.fps)} fps</Badge>}
+      <Badge title={media.audioCodec ? t('Звук: {0}', media.audioCodec.toUpperCase()) : t('Без звуку')}>{codecLabel(media)}</Badge>
+      {media.fps > 0 && <Badge title={t('{0} кадрів за секунду', media.fps)}>{Math.round(media.fps)} fps</Badge>}
       {colorWarning ? (
-        <Badge warn title="Відео було в HDR, а ffmpeg не має фільтра zscale, тому кольори могли змінитися">
-          HDR→8-bit (перевір колір)
-        </Badge>
+        <Badge warn title={t('Відео було в HDR, а ffmpeg не має фільтра zscale, тому кольори могли змінитися')}>{t('HDR→8-bit (перевір колір)')}</Badge>
       ) : media.hdr ? (
-        <Badge warn title={`Оригінал ${media.hdr}. Відкривається в DaVinci та VLC, але не в Медіапрогравачі Windows`}>
+        <Badge warn title={t('Оригінал {0}. Відкривається в DaVinci та VLC, але не в Медіапрогравачі Windows', media.hdr)}>
           HDR {media.bitDepth}-bit
         </Badge>
       ) : (
         <Badge>SDR</Badge>
       )}
       {issues.length > 0 && !media.hdr && (
-        <Badge warn title={`Медіапрогравач Windows, CapCut або TikTok можуть не відкрити файл: ${issues.join(', ')}`}>
-          обмежена сумісність
-        </Badge>
+        <Badge warn title={t('Медіапрогравач Windows, CapCut або TikTok можуть не відкрити файл: {0}', issues.join(', '))}>{t('обмежена сумісність')}</Badge>
       )}
     </span>
   )
@@ -86,7 +83,7 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
         <button
           type="button"
           disabled={!ready}
-          title={ready ? 'Переглянути. Кліп можна перетягнути в CapCut або DaVinci' : undefined}
+          title={ready ? t('Переглянути. Кліп можна перетягнути в CapCut або DaVinci') : undefined}
           onClick={preview}
           className="enabled:hover:decoration-fg decoration-line-strong w-36 shrink-0 text-left tabular-nums underline-offset-3 enabled:underline"
         >
@@ -94,33 +91,33 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
         </button>
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
           <span className="text-muted max-w-full truncate empty:hidden" title={clip.fileName ?? clip.label}>
-            {clip.orphan ? <span className="text-faint">{clip.label ? `${clip.label}, ` : ''}немає у списку таймкодів</span> : clip.label}
+            {clip.orphan ? <span className="text-faint">{t('{0}немає у списку таймкодів', clip.label ? `${clip.label}, ` : '')}</span> : clip.label}
           </span>
           {clip.fileName && clip.media && <MediaBadges media={clip.media} colorWarning={clip.colorWarning} />}
         </span>
         <span className={`shrink-0 tabular-nums ${COLORS[clip.status]}`}>
-          {LABELS[clip.status]}
+          {t(LABELS[clip.status])}
           {running && percent !== undefined && ` (${Math.round(percent)}%)`}
         </span>
         <span className="text-muted w-17 shrink-0 text-right tabular-nums">{clip.fileName && formatBytes(clip.sizeBytes)}</span>
         <span className="flex w-21 shrink-0 justify-end">
           {clip.fileName ? (
             <>
-              <IconButton icon={Play} label="Відкрити відео" onClick={() => void attempt(() => api.openClip(...args))} />
-              <IconButton icon={FolderSearch} label="Показати у папці" onClick={() => void attempt(() => api.revealClip(...args))} />
+              <IconButton icon={Play} label={t('Відкрити відео')} onClick={() => void attempt(() => api.openClip(...args))} />
+              <IconButton icon={FolderSearch} label={t('Показати у папці')} onClick={() => void attempt(() => api.revealClip(...args))} />
               <IconButton
                 icon={Trash2}
-                label="Видалити файл"
+                label={t('Видалити файл')}
                 disabled={clip.status !== 'done'}
                 className="enabled:hover:text-bad"
-                onClick={() => void attempt(() => api.deleteClip(...args), 'Файл переміщено в Кошик')}
+                onClick={() => void attempt(() => api.deleteClip(...args), t('Файл переміщено в Кошик'))}
               />
             </>
           ) : (
             (clip.status === 'error' || clip.status === 'idle') && (
               <IconButton
                 icon={clip.status === 'error' ? RotateCw : Download}
-                label={clip.status === 'error' ? 'Спробувати ще раз' : 'Завантажити цей кліп'}
+                label={clip.status === 'error' ? t('Спробувати ще раз') : t('Завантажити цей кліп')}
                 disabled={!source.videoId}
                 onClick={() => void attempt(() => api.retryClip(...args))}
               />
@@ -130,14 +127,14 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
       </div>
       {clip.error && (
         <p className="text-bad mb-1 pl-9 text-xs select-text">
-          {clip.fileName ? 'Не вдалося перекачати, попередній файл збережено. ' : ''}
+          {clip.fileName ? t('Не вдалося перекачати, попередній файл збережено. ') : ''}
           {clip.error}
         </p>
       )}
       {running && (
         <span
           role="progressbar"
-          aria-label="Прогрес кліпу"
+          aria-label={t('Прогрес кліпу')}
           aria-valuenow={Math.round(percent ?? 0)}
           aria-valuemin={0}
           aria-valuemax={100}
@@ -159,9 +156,9 @@ export function ClipList({ project }: { project: Project }): ReactNode {
     s.clips.filter((c) => c.fileName && c.status === 'done' && !c.orphan).map((c) => ({ sourceId: s.id, clipId: c.id }))
   )
   return (
-    <section aria-label="Кліпи">
+    <section aria-label={t('Кліпи')}>
       <div className="mb-2 flex min-h-7 items-center gap-2">
-        <h2 className="flex-1 font-medium">Кліпи</h2>
+        <h2 className="flex-1 font-medium">{t('Кліпи')}</h2>
         {ready.length > 1 && (
           <>
             <div
@@ -170,11 +167,11 @@ export function ClipList({ project }: { project: Project }): ReactNode {
                 event.preventDefault()
                 void attempt(() => api.dragClips(project.id, ready))
               }}
-              title="Затисніть і перетягніть на таймлайн CapCut або DaVinci"
+              title={t('Затисніть і перетягніть на таймлайн CapCut або DaVinci')}
               className="text-muted hover:bg-hover hover:text-fg flex h-7 cursor-grab items-center gap-1.5 rounded-md px-2 text-xs transition-colors"
             >
               <GripVertical size={14} aria-hidden />
-              Перетягнути всі
+              {t('Перетягнути всі')}
             </div>
             <Button
               kind="ghost"
@@ -182,15 +179,11 @@ export function ClipList({ project }: { project: Project }): ReactNode {
               className="h-7 px-2 text-xs"
               disabled={busy || task !== null}
               onClick={() => void attempt(() => api.mergeClips(project.id))}
-            >
-              Склеїти в один файл
-            </Button>
+            >{t('Склеїти в один файл')}</Button>
           </>
         )}
         {clips.length > 0 && (
-          <span className="text-muted text-xs tabular-nums">
-            {done} з {clips.length} на диску
-          </span>
+          <span className="text-muted text-xs tabular-nums">{t('{0} з {1} на диску', done, clips.length)}</span>
         )}
       </div>
       {clips.length ? (
@@ -201,7 +194,7 @@ export function ClipList({ project }: { project: Project }): ReactNode {
                 <div key={source.id}>
                   {project.sources.length > 1 && (
                     <p className="text-muted mb-1.5 truncate text-xs">
-                      {index + 1}. {source.meta?.title ?? (source.url || 'Без посилання')}
+                      {index + 1}. {source.meta?.title ?? (source.url || t('Без посилання'))}
                     </p>
                   )}
                   <ul className="border-line bg-card divide-line divide-y overflow-hidden rounded-xl border">
@@ -214,9 +207,7 @@ export function ClipList({ project }: { project: Project }): ReactNode {
           )}
         </div>
       ) : (
-        <p className="border-line text-faint rounded-xl border border-dashed px-4 py-7 text-center">
-          Кліпи з’являться тут, щойно ви додасте таймкоди
-        </p>
+        <p className="border-line text-faint rounded-xl border border-dashed px-4 py-7 text-center">{t('Кліпи з’являться тут, щойно ви додасте таймкоди')}</p>
       )}
     </section>
   )

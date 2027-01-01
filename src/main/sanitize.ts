@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
 import { parseTimecodes } from '@shared/timecodes'
 import { DEFAULT_OPTIONS, type Clip, type DownloadOptions, type MediaInfo, type Project, type Settings, type Source, type VideoMeta } from '@shared/types'
@@ -31,6 +32,7 @@ export function toOptions(value: unknown, base: DownloadOptions = DEFAULT_OPTION
 export function toSettings(value: unknown, base: Settings): Settings {
   const raw = isObject(value) ? value : {}
   return {
+    language: oneOf(raw.language, ['uk', 'ru'], base.language),
     rootDir: str(raw.rootDir).trim() || base.rootDir,
     ytDlpPath: str(raw.ytDlpPath, base.ytDlpPath).trim(),
     ffmpegPath: str(raw.ffmpegPath, base.ffmpegPath).trim(),
@@ -104,7 +106,7 @@ export function toProjects(value: unknown): Project[] {
     .filter((p) => str(p.id) && str(p.folder))
     .map((p) => ({
       id: str(p.id),
-      name: str(p.name) || 'Без назви',
+      name: str(p.name) || t('Без назви'),
       folder: str(p.folder),
       ownsFolder: bool(p.ownsFolder, false),
       status: oneOf(p.status, ['active', 'done', 'cleaned'], 'active'),

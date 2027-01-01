@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { lstat, readdir, rm } from 'node:fs/promises'
 import { join, parse, resolve, sep } from 'node:path'
 import type { FolderStats, Project } from '@shared/types'
@@ -49,7 +50,7 @@ export async function fileSize(path: string): Promise<number | null | 'unknown'>
 export function clipPath(project: Pick<Project, 'folder'>, fileName: string): string {
   const folder = resolve(project.folder)
   const path = resolve(folder, fileName)
-  if (!path.startsWith(folder.endsWith(sep) ? folder : folder + sep)) throw new Error('Недопустиме ім’я файлу')
+  if (!path.startsWith(folder.endsWith(sep) ? folder : folder + sep)) throw new Error(t('Недопустиме ім’я файлу'))
   return path
 }
 

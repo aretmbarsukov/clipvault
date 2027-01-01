@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { statfs, stat } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { app, clipboard, dialog, shell, type BrowserWindow } from 'electron'
@@ -32,7 +33,7 @@ interface Deps {
 }
 
 const text = (value: unknown): string => {
-  if (typeof value !== 'string') throw new Error('Некоректний запит')
+  if (typeof value !== 'string') throw new Error(t('Некоректний запит'))
   return value
 }
 const mode = (value: unknown): DeleteMode => (value === 'permanent' ? 'permanent' : 'trash')
@@ -42,26 +43,26 @@ export function createHandlers(deps: Deps): ApiHandlers {
   const { projects, queue, settings, tasks, previews } = deps
 
   const requireNoTask = (projectId: string): void => {
-    if (tasks.isBusy(projectId)) throw new Error(`Спершу дочекайтеся: ${tasks.state()?.label.toLowerCase()}`)
+    if (tasks.isBusy(projectId)) throw new Error(t('Спершу дочекайтеся: {0}', tasks.state()?.label.toLowerCase()))
   }
   const videoIdOf = (projectId: string, sourceId: string): string => {
     const videoId = projects.get(projectId).sources.find((s) => s.id === sourceId)?.videoId
-    if (!videoId) throw new Error('Вставте посилання на відео YouTube')
+    if (!videoId) throw new Error(t('Вставте посилання на відео YouTube'))
     return videoId
   }
 
   const requireIdle = (projectId: string): void => {
-    if (queue.isBusy(projectId)) throw new Error('Спершу зупиніть завантаження цього проєкту')
+    if (queue.isBusy(projectId)) throw new Error(t('Спершу зупиніть завантаження цього проєкту'))
     requireNoTask(projectId)
   }
 
   const clipFile = async (projectId: string, ref: ClipRef): Promise<string> => {
     const found = projects.findClip(text(projectId), ref)
-    if (!found?.clip.fileName) throw new Error('Файл не знайдено')
+    if (!found?.clip.fileName) throw new Error(t('Файл не знайдено'))
     const path = clipPath(found.project, found.clip.fileName)
     if (await stat(path).catch(() => null)) return path
     await projects.rescan(projectId)
-    throw new Error('Файл уже видалено з диска')
+    throw new Error(t('Файл уже видалено з диска'))
   }
 
   const start = async (projectId: string, refs: ClipRef[]): Promise<number> => {
@@ -94,7 +95,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     checkForUpdates: () => deps.updater.check(),
 
     async installUpdate() {
-      if (queue.state().activeProjectId || tasks.state()) throw new Error('Дочекайтеся завершення завантажень або зупиніть їх')
+      if (queue.state().activeProjectId || tasks.state()) throw new Error(t('Дочекайтеся завершення завантажень або зупиніть їх'))
       await deps.prepareQuit()
       deps.updater.install()
     },
@@ -103,7 +104,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
 
     async updateSettings(patch) {
       const next = toSettings({ ...settings.get(), ...patch }, settings.get())
-      if (!isAbsolute(next.rootDir)) throw new Error('Вкажіть повний шлях до кореневої папки, наприклад D:\\ClipVault')
+      if (!isAbsolute(next.rootDir)) throw new Error(t('Вкажіть повний шлях до кореневої папки, наприклад D:\\ClipVault'))
       const problem =
         (await validateExecutable(next.ytDlpPath, 'yt-dlp')) ?? (await validateExecutable(next.ffmpegPath, 'ffmpeg'))
       if (problem) throw new Error(problem)
@@ -112,13 +113,13 @@ export function createHandlers(deps: Deps): ApiHandlers {
     },
 
     pickFolder: (current) =>
-      showDialog({ title: 'Оберіть папку', defaultPath: text(current) || undefined, properties: ['openDirectory', 'createDirectory'] }),
+      showDialog({ title: t('Оберіть папку'), defaultPath: text(current) || undefined, properties: ['openDirectory', 'createDirectory'] }),
 
     pickExecutable: (title) =>
       showDialog({
         title: text(title),
         properties: ['openFile'],
-        filters: process.platform === 'win32' ? [{ name: 'Програми', extensions: ['exe'] }] : []
+        filters: process.platform === 'win32' ? [{ name: t('Програми'), extensions: ['exe'] }] : []
       }),
 
     copyText: (value) => clipboard.writeText(text(value)),
@@ -127,7 +128,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
       projects.create({ name: text(input.name), note: text(input.note), folder: input.folder ? text(input.folder) : null }),
 
     updateProject(id, patch) {
-      if (patch.status !== undefined && !statuses.includes(patch.status)) throw new Error('Невідомий статус')
+      if (patch.status !== undefined && !statuses.includes(patch.status)) throw new Error(t('Невідомий статус'))
       projects.update(id, patch)
     },
 
@@ -169,9 +170,9 @@ export function createHandlers(deps: Deps): ApiHandlers {
         }).result
       } catch (error) {
         const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
-        throw new Error(missing ? 'Не знайдено yt-dlp. Відкрийте «Налаштування», щоб встановити його' : (error as Error).message)
+        throw new Error(missing ? t('Не знайдено yt-dlp. Відкрийте «Налаштування», щоб встановити його') : (error as Error).message)
       }
-      if (result.stalled) throw new Error('YouTube не відповідає. Спробуйте ще раз')
+      if (result.stalled) throw new Error(t('YouTube не відповідає. Спробуйте ще раз'))
       if (result.code !== 0) throw new Error(explainError(result.lines).message)
       projects.setMeta(projectId, sourceId, videoId, parseMeta(result.stdout))
     },
@@ -185,7 +186,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     saveFrame: (projectId, sourceId, clipId, timeMs) => tasks.saveFrame(projectId, { sourceId, clipId }, Number(timeMs) || 0),
 
     async mergeClips(projectId) {
-      if (queue.isBusy(projectId)) throw new Error('Дочекайтеся, доки кліпи завантажаться')
+      if (queue.isBusy(projectId)) throw new Error(t('Дочекайтеся, доки кліпи завантажаться'))
       await projects.rescan(projectId)
       await tasks.mergeClips(projectId)
     },
@@ -226,7 +227,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     async deleteClip(projectId, sourceId, clipId) {
       requireNoTask(projectId)
       const status = projects.findClip(projectId, { sourceId, clipId })?.clip.status
-      if (status !== 'done') throw new Error('Цей кліп зараз обробляється')
+      if (status !== 'done') throw new Error(t('Цей кліп зараз обробляється'))
       await projects.deleteClip(projectId, { sourceId, clipId })
     },
 

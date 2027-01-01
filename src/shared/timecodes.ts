@@ -1,3 +1,5 @@
+import { t } from './i18n'
+
 export interface Segment {
   id: string
   line: number
@@ -48,17 +50,17 @@ export function parseTimecodes(text: string, durationSec: number | null = null):
     const fail = (message: string): void => void issues.push({ line, text: value, message })
 
     const match = LINE.exec(value)
-    if (!match) return fail('не схоже на таймкод, очікується 01:20-01:45')
+    if (!match) return fail(t('не схоже на таймкод, очікується 01:20-01:45'))
     const startMs = parseTime(match[1]!)
     const endMs = parseTime(match[2]!)
-    if (startMs === null || endMs === null) return fail('секунди й хвилини мають бути від 0 до 59')
-    if (startMs >= endMs) return fail('початок має бути раніше за кінець')
+    if (startMs === null || endMs === null) return fail(t('секунди й хвилини мають бути від 0 до 59'))
+    if (startMs >= endMs) return fail(t('початок має бути раніше за кінець'))
     if (durationSec !== null && endMs > durationSec * 1000 + DURATION_TOLERANCE_MS) {
-      return fail(`виходить за тривалість відео (${formatTime(durationSec * 1000)})`)
+      return fail(t('виходить за тривалість відео ({0})', formatTime(durationSec * 1000)))
     }
     const id = `${startMs}-${endMs}`
     const first = seen.get(id)
-    if (first !== undefined) return fail(`дублює рядок ${first}`)
+    if (first !== undefined) return fail(t('дублює рядок {0}', first))
     seen.set(id, line)
     segments.push({ id, line, startMs, endMs, label: cleanLabel(match[3] ?? '') })
   })

@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { mkdir, readdir, rm, stat, utimes } from 'node:fs/promises'
 import { join } from 'node:path'
 import { watchUrl } from '@shared/youtube'
@@ -23,7 +24,7 @@ export class Previews {
   constructor(private readonly deps: Deps) {}
 
   path(videoId: string): string {
-    if (!/^[\w-]{11}$/.test(videoId)) throw new Error('Некоректне відео')
+    if (!/^[\w-]{11}$/.test(videoId)) throw new Error(t('Некоректне відео'))
     return join(this.deps.dir, `${videoId}.mp4`)
   }
 
@@ -63,7 +64,7 @@ export class Previews {
       })
       if (code !== 0) throw new Error(explainError(lines).message)
       const file = (await readdir(temp)).find((name) => /^preview\.\w+$/.test(name))
-      if (!file) throw new Error('Не вдалося підготувати відео для розмітки')
+      if (!file) throw new Error(t('Не вдалося підготувати відео для розмітки'))
       await renameWithRetry(join(temp, file), path)
     } finally {
       await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 }).catch(() => {})

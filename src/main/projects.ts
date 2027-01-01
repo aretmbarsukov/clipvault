@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rm, rmdir } from 'node:fs/promises'
@@ -51,7 +52,7 @@ export class Projects {
 
   get(id: string): Project {
     const project = this.items.find((p) => p.id === id)
-    if (!project) throw new Error('Проєкт не знайдено')
+    if (!project) throw new Error(t('Проєкт не знайдено'))
     return project
   }
 
@@ -80,7 +81,7 @@ export class Projects {
     this.change(
       projectId,
       (p) => {
-        if (!p.sources.some((s) => s.id === sourceId)) throw new Error('Джерело не знайдено')
+        if (!p.sources.some((s) => s.id === sourceId)) throw new Error(t('Джерело не знайдено'))
         return { sources: p.sources.map((s) => (s.id === sourceId ? update(s) : s)) }
       },
       touch
@@ -99,14 +100,14 @@ export class Projects {
   }
 
   async create(input: { name: string; note: string; folder: string | null }): Promise<Project> {
-    const name = input.name.trim().slice(0, 120) || 'Новий проєкт'
+    const name = input.name.trim().slice(0, 120) || t('Новий проєкт')
     const { folder, ownsFolder } = await this.prepareFolder(name, input.folder)
     return this.insert({ name, note: input.note.trim(), folder, ownsFolder, options: this.deps.settings().defaults, sources: [newSource()] })
   }
 
   async duplicate(id: string): Promise<Project> {
     const original = this.get(id)
-    const name = `${original.name} (копія)`
+    const name = t('{0} (копія)', original.name)
     const { folder, ownsFolder } = await this.prepareFolder(name, null)
     const sources = original.sources.map((s) => syncClips({ ...s, id: randomUUID(), clips: [] }))
     return this.insert({ name, note: original.note, folder, ownsFolder, options: original.options, sources })
@@ -131,9 +132,9 @@ export class Projects {
   private async prepareFolder(name: string, custom: string | null): Promise<{ folder: string; ownsFolder: boolean }> {
     if (custom) {
       const folder = resolve(custom)
-      if (parse(folder).root === folder) throw new Error('Оберіть папку, а не цілий диск')
+      if (parse(folder).root === folder) throw new Error(t('Оберіть папку, а не цілий диск'))
       const owner = this.items.find((p) => samePath(p.folder, folder))
-      if (owner) throw new Error(`Цю папку вже використовує проєкт «${owner.name}»`)
+      if (owner) throw new Error(t('Цю папку вже використовує проєкт «{0}»', owner.name))
       const existed = existsSync(folder)
       await this.makeFolder(folder)
       return { folder, ownsFolder: !existed }
@@ -143,7 +144,7 @@ export class Projects {
       const path = join(root, candidate)
       return existsSync(path) || this.items.some((p) => samePath(p.folder, path))
     }
-    const folder = join(root, uniqueName(safeName(name, 80, 'Проєкт'), '', isTaken))
+    const folder = join(root, uniqueName(safeName(name, 80, t('Проєкт')), '', isTaken))
     await this.makeFolder(folder)
     return { folder, ownsFolder: true }
   }
@@ -152,7 +153,7 @@ export class Projects {
     try {
       await mkdir(folder, { recursive: true })
     } catch {
-      throw new Error(`Не вдалося створити папку ${folder}. Перевірте кореневу папку в налаштуваннях`)
+      throw new Error(t('Не вдалося створити папку {0}. Перевірте кореневу папку в налаштуваннях', folder))
     }
   }
 
@@ -188,7 +189,7 @@ export class Projects {
       const videoId = parseYouTubeId(url)
       const sameVideo = videoId === s.videoId
       if (!sameVideo && s.clips.some((c) => c.fileName || !['idle', 'error'].includes(c.status))) {
-        throw new Error('У цього джерела вже є кліпи. Для іншого відео натисніть «Додати відео»')
+        throw new Error(t('У цього джерела вже є кліпи. Для іншого відео натисніть «Додати відео»'))
       }
       return syncClips({ ...s, url, videoId, meta: sameVideo ? s.meta : null, timecodes: patch.timecodes ?? s.timecodes })
     })
@@ -258,7 +259,7 @@ export class Projects {
       const path = clipPath(found.project, found.clip.fileName)
       try {
         const size = await fileSize(path)
-        if (size === 'unknown') throw new Error('Диск недоступний')
+        if (size === 'unknown') throw new Error(t('Диск недоступний'))
         if (size !== null) await (mode === 'trash' ? this.deps.trash(path) : rm(path, { maxRetries: 3, retryDelay: 100 }))
         this.patchClip(projectId, ref, { fileName: null, sizeBytes: 0, status: 'idle', error: null })
       } catch {
@@ -307,7 +308,7 @@ export class Projects {
     const failed = await this.deleteClipFiles(id, this.clipRefs(project), mode)
     if (failed) {
       await this.rescan(id)
-      throw new Error(`${failedMessage(failed)}. Проєкт залишено у списку`)
+      throw new Error(t('{0}. Проєкт залишено у списку', failedMessage(failed)))
     }
     await removeTemp(project.folder).catch(() => {})
     // rmdir видаляє лише порожню папку, тож чужі файли в безпеці.
@@ -322,4 +323,4 @@ export class Projects {
 }
 
 const failedMessage = (count: number): string =>
-  `Не вдалося видалити файлів: ${count}. Можливо, вони відкриті в іншій програмі`
+  t('Не вдалося видалити файлів: {0}. Можливо, вони відкриті в іншій програмі', count)

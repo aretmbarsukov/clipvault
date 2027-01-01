@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { basename, dirname, extname, join } from 'node:path'
 import { stat } from 'node:fs/promises'
 import type { Environment, Settings, ToolStatus } from '@shared/types'
@@ -40,10 +41,10 @@ async function check(command: string, flag: string, version: RegExp): Promise<To
     const { code, lines, stalled } = await run(command, [flag], { stallMs: 30_000 }).result
     const found = version.exec(lines.join('\n'))?.[1] ?? null
     if (code === 0 && found) return { ok: true, version: found, detail: null }
-    return { ok: false, version: null, detail: stalled ? 'Програма не відповідає' : 'Файл запускається, але це не та програма' }
+    return { ok: false, version: null, detail: stalled ? t('Програма не відповідає') : t('Файл запускається, але це не та програма') }
   } catch (error) {
     const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
-    return { ok: false, version: null, detail: missing ? 'Не знайдено' : (error as Error).message }
+    return { ok: false, version: null, detail: missing ? t('Не знайдено') : (error as Error).message }
   }
 }
 
@@ -55,7 +56,7 @@ export async function checkEnvironment(settings: Settings, capabilities: Capabil
     check(ffprobeCommand(settings), '-version', /^ffprobe version (\S+)/m),
     check('deno', '--version', /^deno (\S+)/m)
   ])
-  const ffmpeg = ffmpegOnly.ok && !ffprobe.ok ? { ok: false, version: null, detail: 'Поруч немає ffprobe' } : ffmpegOnly
+  const ffmpeg = ffmpegOnly.ok && !ffprobe.ok ? { ok: false, version: null, detail: t('Поруч немає ffprobe') } : ffmpegOnly
   if (!ffmpeg.ok) return { ytDlp, ffmpeg, deno, encoder: null, toneMapping: false }
 
   capabilities.reset()
@@ -72,7 +73,7 @@ export async function checkEnvironment(settings: Settings, capabilities: Capabil
 export async function validateExecutable(path: string, expected: string): Promise<string | null> {
   if (!path) return null
   const info = await stat(path).catch(() => null)
-  if (!info?.isFile()) return `Файл не знайдено: ${path}`
-  if (process.platform === 'win32' && !/\.exe$/i.test(path)) return `Потрібен файл .exe, а не ${basename(path)}`
-  return basename(path).toLowerCase().includes(expected) ? null : `Схоже, це не ${expected}: ${basename(path)}`
+  if (!info?.isFile()) return t('Файл не знайдено: {0}', path)
+  if (process.platform === 'win32' && !/\.exe$/i.test(path)) return t('Потрібен файл .exe, а не {0}', basename(path))
+  return basename(path).toLowerCase().includes(expected) ? null : t('Схоже, це не {0}: {1}', expected, basename(path))
 }

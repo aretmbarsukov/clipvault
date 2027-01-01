@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { formatTime, parseTimecodes, type Segment } from './timecodes'
 import type { HeatPoint, VideoChapter } from './types'
 
@@ -72,5 +73,5 @@ export function topMoments(heatmap: HeatPoint[], count = 5): string[] {
     const moment = { start, end: Math.min(Math.floor(end), start + MOMENT_SEC), rank: chosen.length + 1 }
     if (moment.end > moment.start && chosen.every((c) => moment.end <= c.start || moment.start >= c.end)) chosen.push(moment)
   }
-  return chosen.sort((a, b) => a.start - b.start).map((m) => toLine(m.start * 1000, m.end * 1000, `топ ${m.rank}`))
+  return chosen.sort((a, b) => a.start - b.start).map((m) => toLine(m.start * 1000, m.end * 1000, t('топ {0}', m.rank)))
 }

@@ -1,8 +1,9 @@
+import { t } from '@shared/i18n'
 import { run, type RunHandle, type RunOptions, type RunResult } from './process'
 
 export class JobCancelled extends Error {
   constructor() {
-    super('Скасовано')
+    super(t('Скасовано'))
   }
 }
 
@@ -20,7 +21,7 @@ export class Job {
       return result
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error(`Не знайдено ${command}. Перевірте програми в налаштуваннях`)
+        throw new Error(t('Не знайдено {0}. Перевірте програми в налаштуваннях', command))
       }
       throw error
     } finally {

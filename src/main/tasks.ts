@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
@@ -61,7 +62,7 @@ export class Tasks {
 
   /** Запускає одну дію, дає їй тимчасову папку й завжди прибирає за нею. */
   private async start(projectId: string, label: string, work: (job: Job, temp: string) => Promise<string>): Promise<void> {
-    if (this.active) throw new Error(`Спершу завершиться «${this.active.state.label}»`)
+    if (this.active) throw new Error(t('Спершу завершиться «{0}»', this.active.state.label))
     const project = this.deps.projects.get(projectId)
     const job = new Job()
     // Власна папка, бо черга прибирає свою після кожного кліпу.
@@ -81,7 +82,7 @@ export class Tasks {
     this.active.done = done
     try {
       const name = await done
-      this.deps.emit({ type: 'toast', kind: 'success', message: `Збережено: ${name}` })
+      this.deps.emit({ type: 'toast', kind: 'success', message: t('Збережено: {0}', name) })
     } catch (error) {
       if (!(error instanceof JobCancelled)) throw error
     } finally {
@@ -111,9 +112,9 @@ export class Tasks {
   async downloadAudio(projectId: string, sourceId: string): Promise<void> {
     const project = this.deps.projects.get(projectId)
     const source = project.sources.find((s) => s.id === sourceId)
-    if (!source?.videoId) throw new Error('Вставте посилання на відео YouTube')
+    if (!source?.videoId) throw new Error(t('Вставте посилання на відео YouTube'))
     const { videoId, meta } = source
-    await this.start(projectId, 'Завантаження звуку', async (job, temp) => {
+    await this.start(projectId, t('Завантаження звуку'), async (job, temp) => {
       const settings = this.deps.settings()
       const args = buildAudioArgs(watchUrl(videoId), project.options.cookies, settings.ffmpegPath)
       const { code, lines } = await job.exec(ytDlpCommand(settings), args, {
@@ -132,18 +133,18 @@ export class Tasks {
   async mergeClips(projectId: string): Promise<void> {
     const project = this.deps.projects.get(projectId)
     const clips = project.sources.flatMap((s) => s.clips.filter((c) => c.fileName && !c.orphan))
-    if (clips.length < 2) throw new Error('Для склейки потрібно хоча б два готові кліпи')
-    if (clips.some((c) => c.media?.hdr)) throw new Error('Кліпи в HDR не склеюються. Перекачайте їх з увімкненим «Пріоритет SDR»')
+    if (clips.length < 2) throw new Error(t('Для склейки потрібно хоча б два готові кліпи'))
+    if (clips.some((c) => c.media?.hdr)) throw new Error(t('Кліпи в HDR не склеюються. Перекачайте їх з увімкненим «Пріоритет SDR»'))
     const paths = clips.map((c) => clipPath(project, c.fileName!))
 
-    await this.start(projectId, 'Склейка кліпів', async (job, temp) => {
+    await this.start(projectId, t('Склейка кліпів'), async (job, temp) => {
       const settings = this.deps.settings()
       const probes: Probe[] = []
       const signatures = new Set<string>()
       for (const path of paths) {
         const { code, stdout } = await job.exec(ffprobeCommand(settings), buildProbeArgs(path), { captureStdout: true })
         const probe = code === 0 ? parseProbe(stdout) : null
-        if (!probe) throw new Error(`Не вдалося прочитати ${basename(path)}`)
+        if (!probe) throw new Error(t('Не вдалося прочитати {0}', basename(path)))
         probes.push(probe)
         signatures.add((await job.exec(ffprobeCommand(settings), buildSignatureArgs(path), { captureStdout: true })).stdout)
       }
@@ -191,20 +192,20 @@ export class Tasks {
       await writeFile(list, concatList(parts), 'utf8')
       const output = join(temp, 'merged.mp4')
       await this.ffmpeg(job, buildConcatArgs(list, output), null)
-      return this.save(project, output, `${safeName(project.name, 80, 'Проєкт')} - разом`, '.mp4')
+      return this.save(project, output, t('{0} - разом', safeName(project.name, 80, t('Проєкт'))), '.mp4')
     })
   }
 
   /** Кадр береться з готового кліпу, тому має повну роздільну здатність. */
   async saveFrame(projectId: string, ref: ClipRef, timeMs: number): Promise<string> {
     const found = this.deps.projects.findClip(projectId, ref)
-    if (!found?.clip.fileName) throw new Error('Файл не знайдено')
+    if (!found?.clip.fileName) throw new Error(t('Файл не знайдено'))
     const { project, clip } = found
     const input = clipPath(project, clip.fileName!)
-    const base = `${clip.fileName!.replace(/\.mp4$/, '')} кадр ${(Math.max(0, timeMs) / 1000).toFixed(1).replace('.', ',')}с`
+    const base = t('{0} кадр {1}с', clip.fileName!.replace(/\.mp4$/, ''), (Math.max(0, timeMs) / 1000).toFixed(1).replace('.', ','))
     const name = uniqueName(base, '.png', (n) => existsSync(clipPath(project, n)))
     await this.ffmpeg(new Job(), buildFrameArgs(input, clipPath(project, name), Math.max(0, timeMs)), null)
-    if (!existsSync(clipPath(project, name))) throw new Error('У цьому місці немає кадру')
+    if (!existsSync(clipPath(project, name))) throw new Error(t('У цьому місці немає кадру'))
     await this.deps.projects.rescan(projectId)
     return name
   }

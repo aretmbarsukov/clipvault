@@ -1,3 +1,4 @@
+import { setLanguage, t } from '@shared/i18n'
 import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell, type MenuItemConstructorOptions } from 'electron'
 import { CHANNEL_PREFIX, CHANNELS, EVENT_CHANNEL, type Result } from '@shared/ipc'
@@ -70,14 +71,14 @@ function createWindow(): void {
   webContents.on('context-menu', (_event, { isEditable, selectionText, editFlags }) => {
     const items: MenuItemConstructorOptions[] = isEditable
       ? [
-          { label: 'Вирізати', role: 'cut', enabled: editFlags.canCut },
-          { label: 'Копіювати', role: 'copy', enabled: editFlags.canCopy },
-          { label: 'Вставити', role: 'paste', enabled: editFlags.canPaste },
+          { label: t('Вирізати'), role: 'cut', enabled: editFlags.canCut },
+          { label: t('Копіювати'), role: 'copy', enabled: editFlags.canCopy },
+          { label: t('Вставити'), role: 'paste', enabled: editFlags.canPaste },
           { type: 'separator' },
-          { label: 'Виділити все', role: 'selectAll' }
+          { label: t('Виділити все'), role: 'selectAll' }
         ]
       : selectionText
-        ? [{ label: 'Копіювати', role: 'copy' }]
+        ? [{ label: t('Копіювати'), role: 'copy' }]
         : []
     if (items.length) Menu.buildFromTemplate(items).popup()
   })
@@ -89,21 +90,23 @@ function createWindow(): void {
 async function start(): Promise<void> {
   const dataDir = app.getPath('userData')
   const reportSaveError = (error: Error): void =>
-    emit({ type: 'toast', kind: 'error', message: `Не вдалося зберегти дані: ${error.message}` })
+    emit({ type: 'toast', kind: 'error', message: t('Не вдалося зберегти дані: {0}', error.message) })
   const settingsFile = new JsonFile<unknown>(join(dataDir, 'settings.json'), reportSaveError)
   const projectsFile = new JsonFile<unknown>(join(dataDir, 'projects.json'), reportSaveError)
   const [savedSettings, savedProjects] = await Promise.all([settingsFile.load(), projectsFile.load()])
 
   let settings: Settings = toSettings(savedSettings.data, {
+    language: app.getLocale().startsWith('ru') ? 'ru' : 'uk',
     rootDir: join(app.getPath('videos'), 'ClipVault'),
     ytDlpPath: '',
     ffmpegPath: '',
     encoder: 'auto',
     defaults: DEFAULT_OPTIONS
   })
+  setLanguage(settings.language)
   let notice =
     savedSettings.recovered || savedProjects.recovered
-      ? 'Файл даних було пошкоджено. Відновлено копію з попереднього запуску'
+      ? t('Файл даних було пошкоджено. Відновлено копію з попереднього запуску')
       : null
 
   const projects = new Projects(toProjects(savedProjects.data), {
@@ -121,7 +124,7 @@ async function start(): Promise<void> {
     log,
     onProjectFinished(projectId, done, failed) {
       const name = projects.all().find((p) => p.id === projectId)?.name ?? ''
-      const message = failed ? `${name}: готово ${done}, з помилкою ${failed}` : `${name}: усі кліпи завантажено (${done})`
+      const message = failed ? t('{0}: готово {1}, з помилкою {2}', name, done, failed) : t('{0}: усі кліпи завантажено ({1})', name, done)
       emit({ type: 'toast', kind: failed ? 'error' : 'success', message })
       if (window && !window.isFocused() && Notification.isSupported()) new Notification({ title: 'ClipVault', body: message }).show()
     }
@@ -157,6 +160,7 @@ async function start(): Promise<void> {
       get: () => settings,
       set(next) {
         settings = next
+        setLanguage(next.language)
         settingsFile.schedule(() => settings)
       }
     },
@@ -171,7 +175,7 @@ async function start(): Promise<void> {
     ipcMain.handle(CHANNEL_PREFIX + channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
       try {
         if (event.sender !== window?.webContents || event.senderFrame?.parent !== null) {
-          throw new Error('Запит відхилено')
+          throw new Error(t('Запит відхилено'))
         }
         return { ok: true, data: await handler(...args) }
       } catch (error) {
@@ -213,7 +217,7 @@ else {
     .whenReady()
     .then(start)
     .catch((error: Error) => {
-      dialog.showErrorBox('ClipVault не вдалося запустити', error.message)
+      dialog.showErrorBox(t('ClipVault не вдалося запустити'), error.message)
       app.exit(1)
     })
 }

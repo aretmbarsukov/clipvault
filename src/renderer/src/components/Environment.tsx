@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { RefreshCw } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { ToolStatus } from '@shared/types'
@@ -40,15 +41,15 @@ export function EnvironmentList(): ReactNode {
                   className={`size-1.5 shrink-0 rounded-full ${!status ? 'bg-line-strong' : status.ok ? 'bg-ok' : 'bg-bad'}`}
                 />
                 <span className="font-medium">{name}</span>
-                <span className="text-faint min-w-0 flex-1 truncate text-xs">{purpose}</span>
+                <span className="text-faint min-w-0 flex-1 truncate text-xs">{t(purpose)}</span>
                 <span className={`max-w-44 truncate text-xs ${status && !status.ok ? 'text-bad' : 'text-muted'}`} title={status?.version ?? undefined}>
-                  {!status ? 'Перевіряється…' : status.ok ? status.version : status.detail}
+                  {!status ? t('Перевіряється…') : status.ok ? status.version : status.detail}
                 </span>
               </div>
               {status && !status.ok && <Command text={install} />}
               {key === 'ytDlp' && status?.ok && isOld(status.version) && (
                 <>
-                  <p className="text-muted mt-1.5 text-xs">Версія застаріла. YouTube часто змінюється, тож варто оновити:</p>
+                  <p className="text-muted mt-1.5 text-xs">{t('Версія застаріла. YouTube часто змінюється, тож варто оновити:')}</p>
                   <Command text="winget upgrade yt-dlp" />
                 </>
               )}
@@ -57,7 +58,7 @@ export function EnvironmentList(): ReactNode {
         })}
       </ul>
       <Button kind="ghost" icon={RefreshCw} className="mt-2 -ml-2" disabled={checking} onClick={() => void checkEnvironment()}>
-        {checking ? 'Перевіряється…' : 'Перевірити ще раз'}
+        {checking ? t('Перевіряється…') : t('Перевірити ще раз')}
       </Button>
     </div>
   )

@@ -24,7 +24,10 @@ export interface DownloadOptions {
   pauseSec: number
 }
 
+export type Language = 'uk' | 'ru'
+
 export interface Settings {
+  language: Language
   rootDir: string
   /** Порожній рядок означає «шукати в PATH». */
   ytDlpPath: string
@@ -234,4 +237,10 @@ export const FRAMES: { value: FrameFormat; label: string }[] = [
   { value: 'original', label: 'Як в оригіналі' },
   { value: 'crop', label: '9:16, обрізати' },
   { value: 'blur', label: '9:16, розмитий фон' }
+]
+
+/** Назва кожної мови написана нею самою, тому не перекладається. */
+export const LANGUAGES: { value: Language; label: string }[] = [
+  { value: 'uk', label: 'Українська' },
+  { value: 'ru', label: 'Русский' }
 ]

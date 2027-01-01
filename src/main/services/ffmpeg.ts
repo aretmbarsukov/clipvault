@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import type { DownloadOptions, EncoderId, FrameFormat, MediaInfo } from '@shared/types'
 
 export interface Probe {
@@ -199,7 +200,7 @@ export function createProgressReader(onUpdate: (timeMs: number, summary: string)
     if (match[1] === 'progress') {
       // out_time_ms у ffmpeg насправді теж у мікросекундах, тому беремо однозначне поле.
       const timeMs = Number(block.out_time_us) / 1000
-      if (Number.isFinite(timeMs)) onUpdate(Math.max(0, timeMs), `кадр ${block.frame ?? '?'}, ${block.fps ?? '?'} fps, швидкість ${block.speed || '?'}`)
+      if (Number.isFinite(timeMs)) onUpdate(Math.max(0, timeMs), t('кадр {0}, {1} fps, швидкість {2}', block.frame ?? '?', block.fps ?? '?', block.speed || '?'))
       block = {}
     }
     return true

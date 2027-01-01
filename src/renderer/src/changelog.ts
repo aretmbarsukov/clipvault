@@ -1,4 +1,13 @@
-export const CHANGELOG: { version: string; items: { title: string; text: string }[] }[] = [
+import type { TextKey } from '@shared/i18n'
+
+export const CHANGELOG: { version: string; items: { title: TextKey | 'Ctrl+V'; text: TextKey }[] }[] = [
+  {
+    version: '1.3.0',
+    items: [
+      { title: 'Російська мова', text: 'Мову інтерфейсу можна змінити в налаштуваннях.' },
+      { title: 'Виправлено Enter у плеєрі розмітки', text: 'Тепер він завжди додає відрізок. Раніше міг закрити вікно.' }
+    ]
+  },
   {
     version: '1.2.0',
     items: [

@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { ArrowDownNarrowWide, Ellipsis, Film, Flame, ListVideo, LoaderCircle, MoveHorizontal, Music, RefreshCw, SquarePlay, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { appendLines, chapterLines, sortTimecodes, topMoments } from '@shared/timecode-tools'
@@ -31,13 +32,13 @@ function Preview({ source, loading, error }: { source: Source; loading: boolean;
           <>
             <p className="line-clamp-2 font-medium">{meta.title}</p>
             <p className="text-muted mt-0.5 truncate text-xs tabular-nums">
-              {[meta.channel, meta.durationSec === null ? null : formatTime(meta.durationSec * 1000), meta.maxHeight ? `до ${meta.maxHeight}p` : null]
+              {[meta.channel, meta.durationSec === null ? null : formatTime(meta.durationSec * 1000), meta.maxHeight ? t('до {0}p', meta.maxHeight) : null]
                 .filter(Boolean)
                 .join(' · ')}
             </p>
           </>
         ) : (
-          loading && <p className="text-muted">Отримуємо дані про відео…</p>
+          loading && <p className="text-muted">{t('Отримуємо дані про відео…')}</p>
         )}
         {error && <p className="text-bad text-xs">{error}</p>}
       </div>
@@ -79,35 +80,35 @@ export function SourceCard({
       lines = pick(fresh.meta)
     }
     if (!lines.length) return toast(missing, 'info')
-    if (await editTimecodes(projectId, source, (text) => appendLines(text, lines))) toast(`Додано відрізків: ${lines.length}`)
+    if (await editTimecodes(projectId, source, (text) => appendLines(text, lines))) toast(t('Додано відрізків: {0}', lines.length))
   }
   const tools: MenuItem[] = [
     {
-      label: 'Додати топ-моменти YouTube',
+      label: t('Додати топ-моменти YouTube'),
       icon: Flame,
       disabled: !source.videoId || loading,
-      onSelect: () => void addFrom((meta) => topMoments(meta.heatmap), 'Для цього відео YouTube не показує графік популярних моментів')
+      onSelect: () => void addFrom((meta) => topMoments(meta.heatmap), t('Для цього відео YouTube не показує графік популярних моментів'))
     },
     {
-      label: 'Додати розділи відео',
+      label: t('Додати розділи відео'),
       icon: ListVideo,
       disabled: !source.videoId || loading,
-      onSelect: () => void addFrom((meta) => chapterLines(meta.chapters), 'У цьому відео немає розділів')
+      onSelect: () => void addFrom((meta) => chapterLines(meta.chapters), t('У цьому відео немає розділів'))
     },
     {
-      label: 'Сортувати за часом',
+      label: t('Сортувати за часом'),
       icon: ArrowDownNarrowWide,
       disabled: segments.length < 2,
       onSelect: () => void editTimecodes(projectId, source, sortTimecodes)
     },
     {
-      label: 'Зсунути або розширити всі…',
+      label: t('Зсунути або розширити всі…'),
       icon: MoveHorizontal,
       disabled: !segments.length,
       onSelect: () => openModal({ type: 'shift', projectId, sourceId: source.id })
     },
     {
-      label: 'Завантажити звук у MP3',
+      label: t('Завантажити звук у MP3'),
       icon: Music,
       disabled: !source.videoId,
       onSelect: () => void attempt(() => api.downloadAudio(projectId, source.id))
@@ -141,39 +142,39 @@ export function SourceCard({
     if (!source.url && !source.timecodes && !withFiles) return void attempt(() => api.removeSource(projectId, source.id))
     openModal({
       type: 'confirm',
-      title: 'Прибрати це відео?',
+      title: t('Прибрати це відео?'),
       body: withFiles
-        ? `Посилання й таймкоди буде видалено, а ${files(withFiles)} перемістяться в Кошик.`
-        : 'Посилання й таймкоди буде видалено з проєкту.',
-      actions: [{ label: 'Прибрати', kind: 'danger', run: () => api.removeSource(projectId, source.id) }]
+        ? t('Посилання й таймкоди буде видалено, а {0} перемістяться в Кошик.', files(withFiles))
+        : t('Посилання й таймкоди буде видалено з проєкту.'),
+      actions: [{ label: t('Прибрати'), kind: 'danger', run: () => api.removeSource(projectId, source.id) }]
     })
   }
 
   return (
-    <section aria-label={`Відео ${index + 1}`} className="border-line bg-card rounded-xl border p-4">
+    <section aria-label={t('Відео {0}', index + 1)} className="border-line bg-card rounded-xl border p-4">
       <div className="flex items-center gap-2">
         {total > 1 && <span className="text-muted w-5 shrink-0 tabular-nums">{index + 1}</span>}
         <input
           value={url}
           onChange={(event) => void changeUrl(event.target.value)}
-          placeholder="Посилання на відео YouTube"
-          aria-label="Посилання на відео YouTube"
+          placeholder={t('Посилання на відео YouTube')}
+          aria-label={t('Посилання на відео YouTube')}
           aria-invalid={invalidUrl}
           spellCheck={false}
           className="field"
         />
         <Button icon={RefreshCw} disabled={!videoId || loading} onClick={() => void load()}>
-          {source.meta ? 'Оновити' : 'Прев’ю'}
+          {source.meta ? t('Оновити') : t('Прев’ю')}
         </Button>
         {(total > 1 || source.url || source.timecodes) && (
-          <IconButton icon={X} label="Прибрати відео" disabled={locked} onClick={remove} />
+          <IconButton icon={X} label={t('Прибрати відео')} disabled={locked} onClick={remove} />
         )}
       </div>
-      {invalidUrl && <p className="text-bad mt-1.5 text-xs">Це не схоже на посилання на відео YouTube</p>}
+      {invalidUrl && <p className="text-bad mt-1.5 text-xs">{t('Це не схоже на посилання на відео YouTube')}</p>}
       <Preview source={source} loading={loading} error={error} />
 
       <div className="mt-4 mb-1.5 flex items-center gap-2">
-        <h3 className="text-muted flex-1 text-xs">Таймкоди, по одному на рядок</h3>
+        <h3 className="text-muted flex-1 text-xs">{t('Таймкоди, по одному на рядок')}</h3>
         {total > 1 && segments.length > 0 && (
           <span className="text-faint text-xs tabular-nums">
             {segmentsCount(segments.length)}, {formatTime(totalMs)}
@@ -184,12 +185,10 @@ export function SourceCard({
           className="h-7 px-2.5 text-xs"
           disabled={!source.videoId}
           onClick={() => openModal({ type: 'marker', projectId, sourceId: source.id })}
-        >
-          Розмітити у плеєрі
-        </Button>
+        >{t('Розмітити у плеєрі')}</Button>
         <Menu
           trigger={(toggle, open) => (
-            <IconButton icon={Ellipsis} label="Інструменти" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />
+            <IconButton icon={Ellipsis} label={t('Інструменти')} aria-haspopup="menu" aria-expanded={open} onClick={toggle} />
           )}
           items={tools}
         />

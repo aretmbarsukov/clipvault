@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { Camera, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { clipUrl } from '@shared/media-url'
@@ -23,7 +24,7 @@ export function ClipModal({ projectId, sourceId, clipId }: { projectId: string; 
   const saveFrame = (): Promise<boolean> =>
     attempt(async () => {
       const name = await api.saveFrame(projectId, sourceId, clipId, (video.current?.currentTime ?? 0) * 1000)
-      toast(`Кадр збережено: ${name}`)
+      toast(t('Кадр збережено: {0}', name))
     })
 
   return (
@@ -34,23 +35,17 @@ export function ClipModal({ projectId, sourceId, clipId }: { projectId: string; 
       footer={
         <>
           <span className="flex flex-1 items-center gap-1">
-            <IconButton icon={ChevronLeft} label="Попередній кліп" disabled={index === 0} onClick={() => go(-1)} />
-            <span className="text-muted tabular-nums">
-              {index + 1} з {ready.length}
-            </span>
-            <IconButton icon={ChevronRight} label="Наступний кліп" disabled={index === ready.length - 1} onClick={() => go(1)} />
+            <IconButton icon={ChevronLeft} label={t('Попередній кліп')} disabled={index === 0} onClick={() => go(-1)} />
+            <span className="text-muted tabular-nums">{t('{0} з {1}', index + 1, ready.length)}</span>
+            <IconButton icon={ChevronRight} label={t('Наступний кліп')} disabled={index === ready.length - 1} onClick={() => go(1)} />
           </span>
-          <Button icon={Camera} onClick={() => void saveFrame()}>
-            Зберегти кадр
-          </Button>
-          <Button icon={ExternalLink} onClick={() => void attempt(() => api.openClip(projectId, sourceId, clipId))}>
-            Відкрити у плеєрі
-          </Button>
+          <Button icon={Camera} onClick={() => void saveFrame()}>{t('Зберегти кадр')}</Button>
+          <Button icon={ExternalLink} onClick={() => void attempt(() => api.openClip(projectId, sourceId, clipId))}>{t('Відкрити у плеєрі')}</Button>
         </>
       }
     >
       {failed ? (
-        <p className="text-muted py-16 text-center">Цей формат тут не відтворюється. Відкрийте кліп у плеєрі Windows, VLC або DaVinci.</p>
+        <p className="text-muted py-16 text-center">{t('Цей формат тут не відтворюється. Відкрийте кліп у плеєрі Windows, VLC або DaVinci.')}</p>
       ) : (
         <video
           ref={video}

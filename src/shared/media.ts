@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import type { MediaInfo } from './types'
 
 const CODECS: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1' }
@@ -14,9 +15,9 @@ export function resolutionLabel({ width, height }: MediaInfo): string {
 /** Чому файл можуть не відкрити Медіапрогравач Windows, CapCut, DaVinci або TikTok. Порожньо: усе гаразд. */
 export function compatibilityIssues(media: MediaInfo): string[] {
   return [
-    media.codec === 'h264' ? null : `кодек ${CODECS[media.codec] ?? media.codec} замість H.264`,
-    media.bitDepth > 8 ? `${media.bitDepth} біт замість 8` : null,
-    media.hdr ? `HDR (${media.hdr}) замість SDR` : null,
-    media.audioCodec === null || media.audioCodec === 'aac' ? null : `звук ${media.audioCodec} замість AAC`
+    media.codec === 'h264' ? null : t('кодек {0} замість H.264', CODECS[media.codec] ?? media.codec),
+    media.bitDepth > 8 ? t('{0} біт замість 8', media.bitDepth) : null,
+    media.hdr ? t('HDR ({0}) замість SDR', media.hdr) : null,
+    media.audioCodec === null || media.audioCodec === 'aac' ? null : t('звук {0} замість AAC', media.audioCodec)
   ].filter((issue) => issue !== null)
 }

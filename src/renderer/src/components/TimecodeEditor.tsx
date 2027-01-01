@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { useState, type ReactNode } from 'react'
 import { parseTimecodes } from '@shared/timecodes'
 
@@ -35,9 +36,9 @@ export function TimecodeEditor({
             value={text}
             wrap="off"
             spellCheck={false}
-            aria-label="Таймкоди"
+            aria-label={t('Таймкоди')}
             aria-invalid={issues.length > 0}
-            placeholder={'01:20-01:45 entry drift\n02:10-02:18\n# рядок із # ігнорується'}
+            placeholder={t('01:20-01:45 entry drift\n02:10-02:18\n# рядок із # ігнорується')}
             onChange={(event) => {
               setText(event.target.value)
               onChange(event.target.value)
@@ -50,9 +51,7 @@ export function TimecodeEditor({
       {issues.length > 0 && (
         <ul className="text-bad mt-2 max-h-32 space-y-0.5 overflow-y-auto text-xs select-text" aria-live="polite">
           {issues.map((issue) => (
-            <li key={issue.line}>
-              Рядок {issue.line}: {issue.message}
-            </li>
+            <li key={issue.line}>{t('Рядок {0}: {1}', issue.line, issue.message)}</li>
           ))}
         </ul>
       )}

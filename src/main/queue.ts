@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
@@ -174,12 +175,12 @@ export class DownloadQueue {
     try {
       const finished = await this.process(active, tempDir)
       this.deps.projects.patchClip(job.projectId, job, { ...finished, status: 'done', error: null })
-      this.info(`Готово: ${finished.fileName}`)
+      this.info(t('Готово: {0}', finished.fileName))
       return 'done'
     } catch (error) {
       if (active.cancelled) {
         this.restore(job)
-        this.info('Завантаження зупинено')
+        this.info(t('Завантаження зупинено'))
         return 'skipped'
       }
       this.fail(job, error)
@@ -198,17 +199,17 @@ export class DownloadQueue {
       error instanceof ClipError
         ? error
         : code === 'ENOSPC'
-          ? new ClipError('На диску закінчилося місце', true)
+          ? new ClipError(t('На диску закінчилося місце'), true)
           : new ClipError((error as Error).message)
     const clip = this.deps.projects.findClip(job.projectId, job)?.clip
     // Невдале перекачування не псує попередній готовий файл.
     this.deps.projects.patchClip(job.projectId, job, { status: clip?.fileName ? 'done' : 'error', error: known.message })
-    this.info(`Помилка: ${known.message}`)
+    this.info(t('Помилка: {0}', known.message))
     if (!known.fatal) return
     const rest = this.jobs.filter((j) => j.projectId === job.projectId)
     this.jobs = this.jobs.filter((j) => j.projectId !== job.projectId)
     rest.forEach((j) => this.restore(j))
-    this.deps.emit({ type: 'toast', kind: 'error', message: rest.length ? `${known.message}. Чергу зупинено` : known.message })
+    this.deps.emit({ type: 'toast', kind: 'error', message: rest.length ? t('{0}. Чергу зупинено', known.message) : known.message })
   }
 
   private info(text: string): void {
@@ -221,11 +222,11 @@ export class DownloadQueue {
     try {
       const result = await active.process.result
       if (active.cancelled) throw new Cancelled()
-      if (result.stalled) throw new ClipError('Завантаження зависло й було перервано. Спробуйте докачати кліп')
+      if (result.stalled) throw new ClipError(t('Завантаження зависло й було перервано. Спробуйте докачати кліп'))
       return result
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new ClipError(`Не знайдено ${tool}. Відкрийте «Налаштування», щоб встановити його`, true)
+        throw new ClipError(t('Не знайдено {0}. Відкрийте «Налаштування», щоб встановити його', tool), true)
       }
       throw error
     } finally {
@@ -250,7 +251,7 @@ export class DownloadQueue {
     const { job } = active
     const { project, source, clip } = this.deps.projects.findClip(job.projectId, job)!
     const { options } = project
-    if (!source.videoId) throw new ClipError('Посилання на відео некоректне')
+    if (!source.videoId) throw new ClipError(t('Посилання на відео некоректне'))
     await this.deps.projects.ensureFolder(project.id)
     await mkdir(tempDir, { recursive: true })
 
@@ -282,12 +283,12 @@ export class DownloadQueue {
           : await this.copy(active, request, targetMs, minimumMs)
     } else {
       this.setStage(job, 'checking')
-      this.info('Потік уже сумісний, перекодування не потрібне')
+      this.info(t('Потік уже сумісний, перекодування не потрібне'))
     }
 
     const { media } = result.probe
     const issues = compatibilityIssues(media)
-    this.info(issues.length ? `Перевірка: обмежена сумісність (${issues.join(', ')})` : 'Перевірка: сумісно з Windows, CapCut, DaVinci і TikTok')
+    this.info(issues.length ? t('Перевірка: обмежена сумісність ({0})', issues.join(', ')) : t('Перевірка: сумісно з Windows, CapCut, DaVinci і TikTok'))
     const { size } = await stat(result.path)
     return { fileName: await this.place(job, result.path), sizeBytes: size, media, colorWarning: result.colorWarning }
   }
@@ -317,7 +318,7 @@ export class DownloadQueue {
       throw new ClipError(message, fatal)
     }
     const file = (await readdir(tempDir)).find((name) => name.startsWith(`${tempName}.`) && !name.endsWith('.part'))
-    if (!file) throw new ClipError('yt-dlp завершився, але файл не створено. Подробиці в лозі')
+    if (!file) throw new ClipError(t('yt-dlp завершився, але файл не створено. Подробиці в лозі'))
     return join(tempDir, file)
   }
 
@@ -326,7 +327,7 @@ export class DownloadQueue {
       captureStdout: true
     })
     const probe = code === 0 ? parseProbe(stdout) : null
-    if (!probe) throw new ClipError('Файл пошкоджений або не містить відео')
+    if (!probe) throw new ClipError(t('Файл пошкоджений або не містить відео'))
     return probe
   }
 
@@ -350,7 +351,7 @@ export class DownloadQueue {
     this.setStage(active.job, 'checking')
     const probe = await this.probe(active, path)
     if (probe.durationMs !== null && probe.durationMs < minimumMs) {
-      throw new ClipError(`Готовий файл закороткий: ${Math.round(probe.durationMs / 1000)} с`)
+      throw new ClipError(t('Готовий файл закороткий: {0} с', Math.round(probe.durationMs / 1000)))
     }
     return probe
   }
@@ -378,21 +379,21 @@ export class DownloadQueue {
     ]
     for (const [index, attempt] of attempts.entries()) {
       try {
-        const color = { none: '', zscale: ', HDR у SDR через tone mapping', plain: ', HDR у 8 біт без tone mapping' }[attempt.toneMapping]
-        this.info(`Кодування: ${ENCODER_LABELS[attempt.encoder]}${color}`)
+        const color = { none: '', zscale: t(', HDR у SDR через tone mapping'), plain: t(', HDR у 8 біт без tone mapping') }[attempt.toneMapping]
+        this.info(t('Кодування: {0}{1}', ENCODER_LABELS[attempt.encoder], color))
         if (index > 0) this.setStage(active.job, 'converting')
         await this.runFfmpeg(active, buildEncodeArgs(request, attempt.encoder, attempt.toneMapping), targetMs)
         const probe = await this.verify(active, request.output, minimumMs)
         const issues = compatibilityIssues(probe.media)
-        if (issues.length) throw new ClipError(`Файл не пройшов перевірку: ${issues.join(', ')}`)
+        if (issues.length) throw new ClipError(t('Файл не пройшов перевірку: {0}', issues.join(', ')))
         return { path: request.output, probe, colorWarning: attempt.toneMapping === 'plain' }
       } catch (error) {
         const canRetry = error instanceof ClipError && !error.fatal && index < attempts.length - 1
         if (!canRetry) throw error
-        this.info(`${ENCODER_LABELS[attempt.encoder]} не впорався (${error.message}). Пробуємо інакше`)
+        this.info(t('{0} не впорався ({1}). Пробуємо інакше', ENCODER_LABELS[attempt.encoder], error.message))
       }
     }
-    throw new ClipError('Не вдалося перекодувати кліп')
+    throw new ClipError(t('Не вдалося перекодувати кліп'))
   }
 
   /** Обрив мережі ffmpeg інколи вважає кінцем відео й завершується без помилки. */
@@ -400,7 +401,7 @@ export class DownloadQueue {
     if (actualMs === null || videoSec === null) return
     const expected = Math.min(section.endMs, videoSec * 1000) - section.startMs
     if (actualMs < expected * 0.9 - 1000) {
-      throw new ClipError(`Завантаження обірвалося: ${Math.round(actualMs / 1000)} с замість ${Math.round(expected / 1000)} с. Спробуйте докачати`)
+      throw new ClipError(t('Завантаження обірвалося: {0} с замість {1} с. Спробуйте докачати', Math.round(actualMs / 1000), Math.round(expected / 1000)))
     }
   }
 

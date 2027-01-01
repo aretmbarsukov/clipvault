@@ -38,10 +38,13 @@ function useShortcuts(): void {
 export function App(): ReactNode {
   const ready = useStore((s) => s.ready)
   const project = useStore((s) => s.projects.find((p) => p.id === s.selectedId))
+  const language = useStore((s) => s.settings?.language)
   useShortcuts()
+  useEffect(() => void (document.documentElement.lang = language ?? 'uk'), [language])
   if (!ready) return null
   return (
-    <div className="flex h-full">
+    // Нова мова перемальовує весь інтерфейс, бо t() не є частиною стану React.
+    <div key={language} className="flex h-full">
       <Sidebar />
       <main className="flex min-w-0 flex-1 flex-col">
         {/* Місце для системних кнопок вікна, за яке його також можна перетягувати. */}

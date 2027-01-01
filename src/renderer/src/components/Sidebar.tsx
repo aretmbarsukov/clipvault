@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { Plus, Scissors, Search, Settings } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Project } from '@shared/types'
@@ -16,13 +17,13 @@ function ProjectRow({ project, active, busy }: { project: Project; active: boole
       className={`flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors ${active ? 'bg-hover' : 'hover:bg-raised'}`}
     >
       <span
-        title={busy ? 'Завантажується' : STATUS[project.status].label}
+        title={busy ? t('Завантажується') : t(STATUS[project.status].label)}
         className={`mt-1.75 size-1.5 shrink-0 rounded-full ${busy ? 'bg-fg animate-pulse' : STATUS[project.status].dot}`}
       />
       <span className="min-w-0 flex-1">
         <span className={`block truncate ${active ? 'font-medium' : ''}`}>{project.name}</span>
         <span className="text-faint flex justify-between gap-2 text-xs tabular-nums">
-          <span>{busy ? 'Завантажується' : clipsCount(clips)}</span>
+          <span>{busy ? t('Завантажується') : clipsCount(clips)}</span>
           <span>{formatBytes(project.stats.bytes)}</span>
         </span>
       </span>
@@ -45,8 +46,8 @@ export function Sidebar(): ReactNode {
     void api.getDiskInfo().then((info) => setFree(info.freeBytes), () => setFree(null))
   }, [used, rootDir])
 
-  const needle = query.trim().toLocaleLowerCase('uk')
-  const visible = projects.filter((p) => `${p.name} ${p.note}`.toLocaleLowerCase('uk').includes(needle))
+  const needle = query.trim().toLocaleLowerCase()
+  const visible = projects.filter((p) => `${p.name} ${p.note}`.toLocaleLowerCase().includes(needle))
 
   return (
     <aside className="border-line flex w-66 shrink-0 flex-col border-r">
@@ -58,22 +59,20 @@ export function Sidebar(): ReactNode {
       </div>
 
       <div className="space-y-2 px-3 pt-1 pb-3">
-        <Button icon={Plus} className="w-full" title="Ctrl+N" onClick={() => openModal({ type: 'newProject' })}>
-          Новий проєкт
-        </Button>
+        <Button icon={Plus} className="w-full" title="Ctrl+N" onClick={() => openModal({ type: 'newProject' })}>{t('Новий проєкт')}</Button>
         <label className="relative block">
           <Search size={14} className="text-faint absolute top-2.25 left-2.5" aria-hidden />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="Пошук"
-            aria-label="Пошук по проєктах"
+            placeholder={t('Пошук')}
+            aria-label={t('Пошук по проєктах')}
             className="field pl-8"
           />
         </label>
       </div>
 
-      <nav aria-label="Проєкти" className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
+      <nav aria-label={t('Проєкти')} className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-3 pb-3">
         {visible.map((project) => (
           <ProjectRow
             key={project.id}
@@ -83,29 +82,27 @@ export function Sidebar(): ReactNode {
           />
         ))}
         {!visible.length && (
-          <p className="text-faint px-2.5 py-2">{projects.length ? 'Нічого не знайдено' : 'Проєктів ще немає'}</p>
+          <p className="text-faint px-2.5 py-2">{projects.length ? t('Нічого не знайдено') : t('Проєктів ще немає')}</p>
         )}
       </nav>
 
       {update?.status === 'ready' && (
         <div className="border-line bg-card mx-3 mb-3 rounded-lg border p-3">
-          <p>Готова версія {update.newVersion}</p>
-          <p className="text-faint mt-0.5 text-xs">Встановиться сама, коли закриєте ClipVault.</p>
-          <Button className="mt-2.5 w-full" onClick={() => void attempt(() => api.installUpdate())}>
-            Перезапустити й оновити
-          </Button>
+          <p>{t('Готова версія {0}', update.newVersion)}</p>
+          <p className="text-faint mt-0.5 text-xs">{t('Встановиться сама, коли закриєте ClipVault.')}</p>
+          <Button className="mt-2.5 w-full" onClick={() => void attempt(() => api.installUpdate())}>{t('Перезапустити й оновити')}</Button>
         </div>
       )}
 
       <div className="border-line border-t p-3">
         <div className="px-2.5 pb-2">
           <p className="flex justify-between tabular-nums">
-            <span className="text-muted">Зайнято на диску</span>
+            <span className="text-muted">{t('Зайнято на диску')}</span>
             <span>{formatBytes(used)}</span>
           </p>
           {free !== null && (
             <p className="text-faint flex justify-between text-xs tabular-nums">
-              <span>Вільно</span>
+              <span>{t('Вільно')}</span>
               <span>{formatBytes(free)}</span>
             </p>
           )}
@@ -114,14 +111,10 @@ export function Sidebar(): ReactNode {
               type="button"
               className="text-muted hover:text-fg mt-1.5 text-xs underline decoration-line-strong underline-offset-3 transition-colors"
               onClick={() => openModal({ type: 'cleanup', projectIds: finished.map((p) => p.id), bulk: true })}
-            >
-              Очистити всі завершені
-            </button>
+            >{t('Очистити всі завершені')}</button>
           )}
         </div>
-        <Button kind="ghost" icon={Settings} className="w-full justify-start px-2.5" onClick={() => openModal({ type: 'settings' })}>
-          Налаштування
-        </Button>
+        <Button kind="ghost" icon={Settings} className="w-full justify-start px-2.5" onClick={() => openModal({ type: 'settings' })}>{t('Налаштування')}</Button>
       </div>
     </aside>
   )

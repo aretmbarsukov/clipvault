@@ -1,3 +1,4 @@
+import { t, translate } from '@shared/i18n'
 import { Check, ChevronDown, Copy, X, type LucideIcon } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { api } from '../lib/api'
@@ -85,7 +86,7 @@ export function Modal({
           <h2 id={titleId} className="text-[15px] font-semibold">
             {title}
           </h2>
-          <IconButton icon={X} label="Закрити" onClick={onClose} className="-mr-1.5" />
+          <IconButton icon={X} label={t('Закрити')} onClick={onClose} className="-mr-1.5" />
         </header>
         <div className="min-h-0 overflow-y-auto px-5 pb-5">{children}</div>
         {footer && <footer className="border-line flex justify-end gap-2 border-t px-5 py-3">{footer}</footer>}
@@ -153,7 +154,7 @@ export function Menu({ trigger, items }: { trigger: (open: () => void, isOpen: b
             >
               {Icon && <Icon size={15} strokeWidth={1.75} aria-hidden />}
               <span className="flex-1">{label}</span>
-              {checked && <Check size={14} aria-label="Вибрано" />}
+              {checked && <Check size={14} aria-label={t('Вибрано')} />}
             </button>
           ))}
         </div>
@@ -189,7 +190,7 @@ export function Select<T extends string>({
         >
           {options.map((option) => (
             <option key={option.value} value={option.value} className="bg-raised">
-              {option.label}
+              {translate(option.label)}
             </option>
           ))}
         </select>
@@ -235,7 +236,7 @@ export function Toggle({
   )
 }
 
-export function CopyButton({ text, label = 'Копіювати' }: { text: string; label?: string }): ReactNode {
+export function CopyButton({ text, label = t('Копіювати') }: { text: string; label?: string }): ReactNode {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return
@@ -250,7 +251,7 @@ export function CopyButton({ text, label = 'Копіювати' }: { text: strin
       disabled={!text}
       onClick={() => void api.copyText(text).then(() => setCopied(true))}
     >
-      {copied ? 'Скопійовано' : label}
+      {copied ? t('Скопійовано') : label}
     </Button>
   )
 }

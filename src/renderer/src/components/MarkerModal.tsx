@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 import { Pause, Play, Repeat, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { previewUrl } from '@shared/media-url'
@@ -11,7 +12,7 @@ import { Button, IconButton, Modal } from './ui'
 
 /** Десята частка секунди: точно для монтажу й читабельно в імені файлу. */
 const snap = (seconds: number): number => Math.round(seconds * 10) / 10
-const label = (seconds: number | null): string => (seconds === null ? 'не задано' : formatTime(seconds * 1000))
+const label = (seconds: number | null): string => (seconds === null ? t('не задано') : formatTime(seconds * 1000))
 
 function Timeline({
   duration,
@@ -40,7 +41,7 @@ function Timeline({
       ref={track}
       role="slider"
       tabIndex={0}
-      aria-label="Позиція у відео"
+      aria-label={t('Позиція у відео')}
       aria-valuemin={0}
       aria-valuemax={Math.round(duration)}
       aria-valuenow={Math.round(time)}
@@ -103,11 +104,11 @@ function Editor({ projectId, source }: { projectId: string; source: Source }): R
   const markEnd = (): void => {
     const value = snap(video.current?.currentTime ?? 0)
     if (start === null || value > start) setEnd(value)
-    else toast('Кінець має бути пізніше за початок', 'info')
+    else toast(t('Кінець має бути пізніше за початок'), 'info')
   }
   const add = (): void => {
-    if (!valid) return toast('Спершу задайте початок і кінець', 'info')
-    if (segments.some((s) => s.startMs === start * 1000 && s.endMs === end * 1000)) return toast('Такий відрізок уже є', 'info')
+    if (!valid) return toast(t('Спершу задайте початок і кінець'), 'info')
+    if (segments.some((s) => s.startMs === start * 1000 && s.endMs === end * 1000)) return toast(t('Такий відрізок уже є'), 'info')
     void editTimecodes(projectId, source, (text) => appendLines(text, [toLine(start * 1000, end * 1000, name.trim())])).then((ok) => {
       if (!ok) return
       setStart(null)
@@ -117,12 +118,18 @@ function Editor({ projectId, source }: { projectId: string; source: Source }): R
     })
   }
 
+  // Після Tab пробіл і Enter натискають вибрану кнопку, інакше керують розміткою, де б не був фокус.
+  const tabbing = useRef(false)
   useEffect(() => {
+    const onPointerDown = (): void => void (tabbing.current = false)
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.ctrlKey || event.altKey || event.metaKey) return
+      if (event.code === 'Tab') return void (tabbing.current = true)
+      if (tabbing.current && event.target instanceof HTMLButtonElement && ['Enter', 'Space'].includes(event.code)) return
       const typing = event.target instanceof HTMLInputElement
-      if (event.code === 'Enter' && (typing || !(event.target instanceof HTMLButtonElement))) {
+      if (event.code === 'Enter') {
         event.preventDefault()
+        tabbing.current = false
         return add()
       }
       if (typing) return
@@ -141,10 +148,15 @@ function Editor({ projectId, source }: { projectId: string; source: Source }): R
       const action = actions[event.code]
       if (!action) return
       event.preventDefault()
+      tabbing.current = false
       action()
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onPointerDown)
+    }
   })
 
   // timeupdate спрацьовує лише 4 рази на секунду, для плавного повзунка цього замало.
@@ -179,19 +191,19 @@ function Editor({ projectId, source }: { projectId: string; source: Source }): R
         <Timeline duration={duration} time={time} range={{ start, end }} segments={segments} heatmap={source.meta?.heatmap ?? []} onSeek={seek} />
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <IconButton icon={playing ? Pause : Play} label={playing ? 'Пауза' : 'Відтворити'} className="size-8" onClick={toggle} />
+        <IconButton icon={playing ? Pause : Play} label={playing ? t('Пауза') : t('Відтворити')} className="size-8" onClick={toggle} />
         <span className="text-muted w-32 tabular-nums">
           {formatTime(Math.floor(time * 10) * 100)} / {formatTime(Math.floor(duration) * 1000)}
         </span>
-        <Button title="Клавіша I" onClick={markStart}>
-          Початок <span className="text-muted tabular-nums">{label(start)}</span>
+        <Button title={t('Клавіша I')} onClick={markStart}>
+          {t('Початок')}{' '}<span className="text-muted tabular-nums">{label(start)}</span>
         </Button>
-        <Button title="Клавіша O" onClick={markEnd}>
-          Кінець <span className="text-muted tabular-nums">{label(end)}</span>
+        <Button title={t('Клавіша O')} onClick={markEnd}>
+          {t('Кінець')}{' '}<span className="text-muted tabular-nums">{label(end)}</span>
         </Button>
         <IconButton
           icon={Repeat}
-          label="Повторювати відрізок"
+          label={t('Повторювати відрізок')}
           aria-pressed={loop}
           disabled={!valid}
           className={`size-8 ${loop ? 'bg-hover text-fg' : ''}`}
@@ -206,18 +218,14 @@ function Editor({ projectId, source }: { projectId: string; source: Source }): R
         <input
           value={name}
           maxLength={60}
-          placeholder="Мітка, необов’язково"
-          aria-label="Мітка"
+          placeholder={t('Мітка, необов’язково')}
+          aria-label={t('Мітка')}
           onChange={(event) => setName(event.target.value)}
           className="field min-w-32 flex-1"
         />
-        <Button kind="primary" disabled={!valid} onClick={add}>
-          Додати
-        </Button>
+        <Button kind="primary" disabled={!valid} onClick={add}>{t('Додати')}</Button>
       </div>
-      <p className="text-faint text-xs">
-        Пробіл: пауза · I: початок · O: кінець · Enter: додати · ← →: 1 с · Shift + ← →: 0,1 с · J, L: 10 с
-      </p>
+      <p className="text-faint text-xs">{t('Пробіл: пауза · I: початок · O: кінець · Enter: додати · ← →: 1 с · Shift + ← →: 0,1 с · J, L: 10 с')}</p>
       {segments.length > 0 && (
         <ul className="border-line divide-line max-h-32 divide-y overflow-y-auto rounded-lg border">
           {segments.map((s) => (
@@ -227,7 +235,7 @@ function Editor({ projectId, source }: { projectId: string; source: Source }): R
               </button>
               <IconButton
                 icon={Trash2}
-                label="Прибрати відрізок"
+                label={t('Прибрати відрізок')}
                 onClick={() => void editTimecodes(projectId, source, (text) => removeLine(text, s.line))}
               />
             </li>
@@ -259,16 +267,16 @@ export function MarkerModal({ projectId, sourceId }: { projectId: string; source
   }
   const percent = progress?.videoId === source.videoId ? Math.round(progress.percent) : 0
   return (
-    <Modal title={source.meta?.title ?? 'Розмітка'} width={1000} onClose={close}>
+    <Modal title={source.meta?.title ?? t('Розмітка')} width={1000} onClose={close}>
       {state === 'ready' ? (
         <Editor projectId={projectId} source={source} />
       ) : state === 'loading' ? (
         <div className="py-24 text-center">
-          <p className="tabular-nums">Готуємо легку копію для перегляду ({percent}%)</p>
+          <p className="tabular-nums">{t('Готуємо легку копію для перегляду ({0}%)', percent)}</p>
           <div className="bg-line mx-auto mt-4 h-px w-64">
             <div className="bg-fg h-full transition-[width] duration-300" style={{ width: `${percent}%` }} />
           </div>
-          <p className="text-faint mt-4 text-xs">Це потрібно один раз для кожного відео. Кліпи завантажаться у повній якості.</p>
+          <p className="text-faint mt-4 text-xs">{t('Це потрібно один раз для кожного відео. Кліпи завантажаться у повній якості.')}</p>
         </div>
       ) : (
         <p role="alert" className="text-bad py-20 text-center select-text">
