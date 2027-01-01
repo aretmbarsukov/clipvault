@@ -1,13 +1,14 @@
-import { Film, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import { ArrowDownNarrowWide, Ellipsis, Film, Flame, ListVideo, LoaderCircle, MoveHorizontal, Music, RefreshCw, SquarePlay, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { appendLines, chapterLines, sortTimecodes, topMoments } from '@shared/timecode-tools'
 import { formatTime, parseTimecodes } from '@shared/timecodes'
-import type { Source } from '@shared/types'
+import type { Source, VideoMeta } from '@shared/types'
 import { parseYouTubeId } from '@shared/youtube'
 import { api } from '../lib/api'
 import { errorText, files, segmentsCount } from '../lib/format'
-import { attempt, openModal } from '../store'
+import { attempt, editTimecodes, openModal, toast, useStore } from '../store'
 import { TimecodeEditor } from './TimecodeEditor'
-import { Button, IconButton } from './ui'
+import { Button, IconButton, Menu, type MenuItem } from './ui'
 
 function Preview({ source, loading, error }: { source: Source; loading: boolean; error: string | null }): ReactNode {
   const { meta } = source
@@ -67,6 +68,52 @@ export function SourceCard({
   const withFiles = source.clips.filter((c) => c.fileName).length
   const { segments, totalMs } = parseTimecodes(source.timecodes, source.meta?.durationSec ?? null)
 
+  const revision = useStore((s) => s.timecodeRevision[source.id] ?? 0)
+  /** Дані про відео могли зберегтися без графіка й розділів, тоді спершу оновлюємо їх. */
+  const addFrom = async (pick: (meta: VideoMeta) => string[], missing: string): Promise<void> => {
+    let lines = source.meta ? pick(source.meta) : []
+    if (!lines.length) {
+      await load()
+      const fresh = useStore.getState().projects.find((p) => p.id === projectId)?.sources.find((s) => s.id === source.id)
+      if (!fresh?.meta) return
+      lines = pick(fresh.meta)
+    }
+    if (!lines.length) return toast(missing, 'info')
+    if (await editTimecodes(projectId, source, (text) => appendLines(text, lines))) toast(`Додано відрізків: ${lines.length}`)
+  }
+  const tools: MenuItem[] = [
+    {
+      label: 'Додати топ-моменти YouTube',
+      icon: Flame,
+      disabled: !source.videoId || loading,
+      onSelect: () => void addFrom((meta) => topMoments(meta.heatmap), 'Для цього відео YouTube не показує графік популярних моментів')
+    },
+    {
+      label: 'Додати розділи відео',
+      icon: ListVideo,
+      disabled: !source.videoId || loading,
+      onSelect: () => void addFrom((meta) => chapterLines(meta.chapters), 'У цьому відео немає розділів')
+    },
+    {
+      label: 'Сортувати за часом',
+      icon: ArrowDownNarrowWide,
+      disabled: segments.length < 2,
+      onSelect: () => void editTimecodes(projectId, source, sortTimecodes)
+    },
+    {
+      label: 'Зсунути або розширити всі…',
+      icon: MoveHorizontal,
+      disabled: !segments.length,
+      onSelect: () => openModal({ type: 'shift', projectId, sourceId: source.id })
+    },
+    {
+      label: 'Завантажити звук у MP3',
+      icon: Music,
+      disabled: !source.videoId,
+      onSelect: () => void attempt(() => api.downloadAudio(projectId, source.id))
+    }
+  ]
+
   const load = async (): Promise<void> => {
     lastRequested.current = videoId
     setLoading(true)
@@ -125,15 +172,30 @@ export function SourceCard({
       {invalidUrl && <p className="text-bad mt-1.5 text-xs">Це не схоже на посилання на відео YouTube</p>}
       <Preview source={source} loading={loading} error={error} />
 
-      <div className="mt-4 mb-1.5 flex items-baseline justify-between gap-3">
-        <h3 className="text-muted text-xs">Таймкоди, по одному на рядок</h3>
+      <div className="mt-4 mb-1.5 flex items-center gap-2">
+        <h3 className="text-muted flex-1 text-xs">Таймкоди, по одному на рядок</h3>
         {total > 1 && segments.length > 0 && (
           <span className="text-faint text-xs tabular-nums">
             {segmentsCount(segments.length)}, {formatTime(totalMs)}
           </span>
         )}
+        <Button
+          icon={SquarePlay}
+          className="h-7 px-2.5 text-xs"
+          disabled={!source.videoId}
+          onClick={() => openModal({ type: 'marker', projectId, sourceId: source.id })}
+        >
+          Розмітити у плеєрі
+        </Button>
+        <Menu
+          trigger={(toggle, open) => (
+            <IconButton icon={Ellipsis} label="Інструменти" aria-haspopup="menu" aria-expanded={open} onClick={toggle} />
+          )}
+          items={tools}
+        />
       </div>
       <TimecodeEditor
+        key={revision}
         initial={source.timecodes}
         durationSec={source.meta?.durationSec ?? null}
         onChange={(timecodes) => void attempt(() => api.updateSource(projectId, source.id, { timecodes }))}

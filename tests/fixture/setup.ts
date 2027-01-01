@@ -88,6 +88,11 @@ export async function createFixture(dir: string, ytDlp: string): Promise<Fixture
         extractor: 'youtube',
         extractor_key: 'Youtube',
         webpage_url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        chapters: [
+          { start_time: 0, end_time: 15, title: 'Старт' },
+          { start_time: 15, end_time: 40, title: 'Дрифт' }
+        ],
+        heatmap: Array.from({ length: 20 }, (_, i) => ({ start_time: i * 2, end_time: i * 2 + 2, value: i === 0 ? 1 : i === 12 ? 0.9 : 0.1 + (i % 3) * 0.05 })),
         formats: formats[scenario]
       })
     )

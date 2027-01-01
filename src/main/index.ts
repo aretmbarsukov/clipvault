@@ -2,12 +2,15 @@ import { join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell, type MenuItemConstructorOptions } from 'electron'
 import { CHANNEL_PREFIX, CHANNELS, EVENT_CHANNEL, type Result } from '@shared/ipc'
 import { DEFAULT_OPTIONS, type AppEvent, type LogLine, type Settings } from '@shared/types'
-import { removeTemp } from './folders'
+import { clipPath, removeTemp } from './folders'
 import { createHandlers } from './handlers'
 import { JsonFile } from './json-file'
+import { registerMediaScheme, serveMedia } from './media-protocol'
+import { Previews } from './previews'
 import { Projects } from './projects'
 import { DownloadQueue } from './queue'
 import { toProjects, toSettings } from './sanitize'
+import { Tasks } from './tasks'
 import { Updater } from './updater'
 import { Capabilities } from './services/capabilities'
 
@@ -123,14 +126,24 @@ async function start(): Promise<void> {
       if (window && !window.isFocused() && Notification.isSupported()) new Notification({ title: 'ClipVault', body: message }).show()
     }
   })
+  const tasks = new Tasks({ projects, capabilities, settings: () => settings, emit, log })
+  const previews = new Previews({ dir: join(dataDir, 'previews'), settings: () => settings, emit, log })
+  void previews.prune()
+  serveMedia(([kind, ...ids]) => {
+    if (kind === 'preview') return previews.path(ids[0] ?? '')
+    const found = projects.findClip(ids[0] ?? '', { sourceId: ids[1] ?? '', clipId: ids[2] ?? '' })
+    return found?.clip.fileName ? clipPath(found.project, found.clip.fileName) : null
+  })
   shutdown = async () => {
-    await queue.stop()
+    await Promise.all([queue.stop(), tasks.cancel(), previews.cancel()])
     await Promise.all([settingsFile.flush(), projectsFile.flush()])
   }
 
   const updater = new Updater((update) => emit({ type: 'update', update }))
   const handlers = createHandlers({
     updater,
+    tasks,
+    previews,
     async prepareQuit() {
       // Інсталятор уже чекатиме на вихід, тому зберегти все треба до його запуску.
       await shutdown?.()
@@ -175,6 +188,7 @@ async function start(): Promise<void> {
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
+  registerMediaScheme()
   app.setAppUserModelId('app.clipvault.desktop')
   Menu.setApplicationMenu(null)
 

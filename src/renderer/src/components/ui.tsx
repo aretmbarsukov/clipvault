@@ -137,7 +137,7 @@ export function Menu({ trigger, items }: { trigger: (open: () => void, isOpen: b
         <div
           ref={list}
           role="menu"
-          className="border-line bg-raised absolute right-0 z-30 mt-1 min-w-52 rounded-lg border p-1 shadow-xl shadow-black/40"
+          className="border-line bg-raised absolute right-0 z-30 mt-1 min-w-52 rounded-lg whitespace-nowrap border p-1 shadow-xl shadow-black/40"
         >
           {items.map(({ label, icon: Icon, danger, checked, disabled, onSelect }) => (
             <button

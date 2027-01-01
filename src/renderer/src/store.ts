@@ -1,6 +1,8 @@
 import { create } from 'zustand'
-import type { AppEvent, Environment, LogLine, Project, QueueState, Settings, UpdateState } from '@shared/types'
+import type { AppEvent, Environment, LogLine, Project, QueueState, Settings, Source, TaskState, UpdateState } from '@shared/types'
+import { parseYouTubeId, watchUrl } from '@shared/youtube'
 import { api } from './lib/api'
+import { CHANGELOG } from './changelog'
 import { errorText } from './lib/format'
 
 export interface Toast {
@@ -14,6 +16,10 @@ export type ModalState =
   | { type: 'settings' }
   | { type: 'cleanup'; projectIds: string[]; bulk: boolean }
   | { type: 'deleteProject'; projectId: string }
+  | { type: 'marker'; projectId: string; sourceId: string }
+  | { type: 'clip'; projectId: string; sourceId: string; clipId: string }
+  | { type: 'shift'; projectId: string; sourceId: string }
+  | { type: 'whatsNew' }
   | {
       type: 'confirm'
       title: string
@@ -32,6 +38,10 @@ interface State {
   logs: (LogLine & { id: number })[]
   environment: Environment | null
   update: UpdateState | null
+  task: TaskState | null
+  preview: { videoId: string; percent: number } | null
+  /** Збільшується, коли таймкоди змінив інструмент, а не набір у полі: поле тоді перечитує текст. */
+  timecodeRevision: Record<string, number>
   checking: boolean
   modal: ModalState | null
   toasts: Toast[]
@@ -50,6 +60,9 @@ export const useStore = create<State>(() => ({
   logs: [],
   environment: null,
   update: null,
+  task: null,
+  preview: null,
+  timecodeRevision: {},
   checking: false,
   modal: null,
   toasts: []
@@ -102,6 +115,25 @@ export async function updateSettings(patch: Partial<Settings>): Promise<void> {
   set({ settings: await api.updateSettings(patch) })
 }
 
+/** Змінює таймкоди інструментом і оновлює текст у полі. */
+export function editTimecodes(projectId: string, source: Source, edit: (text: string) => string): Promise<boolean> {
+  return attempt(async () => {
+    await api.updateSource(projectId, source.id, { timecodes: edit(source.timecodes) })
+    set((s) => ({ timecodeRevision: { ...s.timecodeRevision, [source.id]: (s.timecodeRevision[source.id] ?? 0) + 1 } }))
+  })
+}
+
+/** Додає всі посилання YouTube, знайдені в тексті з буфера обміну. */
+export async function addLinks(text: string): Promise<void> {
+  const ids = [...new Set(text.split(/\s+/).map(parseYouTubeId).filter((id) => id !== null))].slice(0, 10)
+  if (!ids.length) return
+  const { selectedId } = get()
+  if (!selectedId) return toast('Спершу створіть проєкт, а потім вставте посилання', 'info')
+  await attempt(async () => {
+    for (const id of ids) await api.addSource(selectedId, watchUrl(id))
+  }, ids.length === 1 ? 'Відео додано' : `Додано відео: ${ids.length}`)
+}
+
 export async function startDownloads(project: Project, mode: 'missing' | 'all'): Promise<void> {
   await attempt(async () => {
     const count = await api.startDownloads(project.id, mode)
@@ -133,6 +165,12 @@ function handleEvent(event: AppEvent): void {
       // Кожна зміна черги означає новий кліп, тож старий прогрес більше не потрібен.
       set({ queue: event.queue, progress: {} })
       break
+    case 'task':
+      set({ task: event.task })
+      break
+    case 'preview':
+      set({ preview: { videoId: event.videoId, percent: event.percent } })
+      break
     case 'update':
       set({ update: event.update })
       break
@@ -159,6 +197,11 @@ export async function initialize(): Promise<void> {
   if (notice) toast(notice, 'info')
   if (snapshot.projects[0]) selectProject(snapshot.projects[0].id)
   void checkEnvironment()
+  const version = snapshot.update.currentVersion
+  const seen = localStorage.getItem('seenVersion')
+  localStorage.setItem('seenVersion', version)
+  // Після першого встановлення показувати нічого: для нового користувача все нове.
+  if (seen !== version && snapshot.projects.length && CHANGELOG[0]?.version === version) openModal({ type: 'whatsNew' })
   // Файли могли видалити через Провідник, поки вікно було неактивним.
   window.addEventListener('focus', () => {
     const { selectedId } = get()

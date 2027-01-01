@@ -210,7 +210,7 @@ describe('yt-dlp та ffmpeg', () => {
     expect(planProcessing(hlg, { ...o, preferSdr: false, keepHdr: false }, true).kind).toBe('encode')
   })
   it('завжди кодує у 8 біт і враховує зсув початку файлу', () => {
-    const request = { input: 'i', output: 'o', probe: { ...hlg, startMs: 20 }, cut: { offsetMs: 3000, durationMs: 5000 }, noAudio: false }
+    const request = { input: 'i', output: 'o', probe: { ...hlg, startMs: 20 }, cut: { offsetMs: 3000, durationMs: 5000 }, noAudio: false, frame: 'original' as const }
     for (const encoder of ['cpu', 'nvenc', 'amf', 'qsv'] as const) {
       const args = buildEncodeArgs(request, encoder, 'zscale')
       expect(args[args.indexOf('-pix_fmt') + 1]).toMatch(/^(yuv420p|nv12)$/)

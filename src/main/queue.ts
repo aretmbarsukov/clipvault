@@ -270,7 +270,8 @@ export class DownloadQueue {
         output: join(tempDir, 'tmp_result.mp4'),
         probe,
         cut: plan.trim ? { offsetMs: clip.startMs - section.startMs, durationMs: clip.endMs - clip.startMs } : null,
-        noAudio: options.noAudio
+        noAudio: options.noAudio,
+        frame: options.frame
       }
       const targetMs = request.cut?.durationMs ?? probe.durationMs ?? section.endMs - section.startMs
       // Без відомої тривалості відео кінець відрізка міг законно вийти за межі ролика.

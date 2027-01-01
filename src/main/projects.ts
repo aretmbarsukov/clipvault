@@ -173,8 +173,13 @@ export class Projects {
     this.change(id, (p) => ({ options: toOptions(patch, p.options) }))
   }
 
-  addSource(projectId: string): void {
-    this.change(projectId, (p) => ({ sources: [...p.sources, newSource()] }))
+  /** Порожню картку замінює, інакше додає нову. */
+  addSource(projectId: string, url: string): void {
+    const added = { ...newSource(), url, videoId: parseYouTubeId(url) }
+    const empty = url ? this.get(projectId).sources.find((s) => !s.url && !s.timecodes) : undefined
+    this.change(projectId, (p) => ({
+      sources: empty ? p.sources.map((s) => (s.id === empty.id ? added : s)) : [...p.sources, added]
+    }))
   }
 
   updateSource(projectId: string, sourceId: string, patch: { url?: string; timecodes?: string }): void {

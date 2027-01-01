@@ -1,4 +1,4 @@
-import type { DownloadOptions, EncoderId, MediaInfo } from '@shared/types'
+import type { DownloadOptions, EncoderId, FrameFormat, MediaInfo } from '@shared/types'
 
 export interface Probe {
   media: MediaInfo
@@ -65,11 +65,12 @@ export type Plan =
 /** Вирішує, чи потрібен прохід ffmpeg. Будь-яке кодування дає H.264 8-bit, тому High 10 не з'являється ніколи. */
 export function planProcessing(probe: Probe, options: DownloadOptions, trim: boolean): Plan {
   const { media } = probe
-  const keepOriginal = media.hdr !== null && (!options.h264 || (!options.preferSdr && options.keepHdr))
+  const reframe = options.frame !== 'original'
+  const keepOriginal = !reframe && media.hdr !== null && (!options.h264 || (!options.preferSdr && options.keepHdr))
   const extraAudio = options.noAudio && media.audioCodec !== null
   // Різ без перекодування можливий лише через список монтажу MP4, зате HDR лишається недоторканим.
   if (keepOriginal) return trim || extraAudio ? { kind: 'copy', trim } : { kind: 'rename' }
-  if (trim) return { kind: 'encode', trim }
+  if (trim || reframe) return { kind: 'encode', trim }
   const videoOk = !options.h264 || (media.codec === 'h264' && ['yuv420p', 'yuvj420p'].includes(probe.pixelFormat))
   if (!videoOk) return { kind: 'encode', trim }
   const wrongAudio = options.h264 && media.audioCodec !== null && media.audioCodec !== 'aac'
@@ -104,12 +105,12 @@ export const buildEncoderTestArgs = (encoder: EncoderId): string[] => [
 
 export type ToneMapping = 'none' | 'zscale' | 'plain'
 
-function colorFilter(probe: Probe, mode: ToneMapping): string[] {
+function colorFilters(probe: Probe, mode: ToneMapping): string[] {
   if (mode === 'none') return []
-  if (mode === 'plain') return ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p', ...BT709_TAGS]
+  if (mode === 'plain') return ['scale=out_color_matrix=bt709:out_range=tv', 'format=yuv420p']
   // Вхідні параметри вказано явно: без них zscale зупиняється, якщо файл позначено не повністю.
   const input = `tin=${probe.transfer}:min=bt2020nc:pin=bt2020:rin=${probe.fullRange ? 'pc' : 'tv'}`
-  const chain = [
+  return [
     `zscale=${input}:t=linear:npl=100`,
     'format=gbrpf32le',
     'zscale=p=bt709',
@@ -117,7 +118,23 @@ function colorFilter(probe: Probe, mode: ToneMapping): string[] {
     'zscale=t=bt709:m=bt709:r=tv',
     'format=yuv420p'
   ]
-  return ['-vf', chain.join(','), ...BT709_TAGS]
+}
+
+/** Вертикальний кадр 1080×1920 для TikTok, Reels і Shorts. */
+const FRAME_FILTERS: Record<FrameFormat, string[]> = {
+  original: [],
+  crop: ["crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)'", 'scale=1080:1920:flags=lanczos', 'setsar=1'],
+  // Фон розмиваємо в маленькому розмірі: виглядає так само, а рахується в рази швидше.
+  blur: [
+    'split[front][back];[back]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=10,scale=1080:1920[blurred];' +
+      '[front]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos[sharp];[blurred][sharp]overlay=(W-w)/2:(H-h)/2',
+    'setsar=1'
+  ]
+}
+
+function videoFilters({ probe, frame }: ProcessRequest, toneMapping: ToneMapping): string[] {
+  const filters = [...colorFilters(probe, toneMapping), ...FRAME_FILTERS[frame]]
+  return [...(filters.length ? ['-vf', filters.join(',')] : []), ...(toneMapping === 'none' ? [] : BT709_TAGS)]
 }
 
 export interface ProcessRequest {
@@ -127,6 +144,7 @@ export interface ProcessRequest {
   /** null: обробити файл цілком. */
   cut: { offsetMs: number; durationMs: number } | null
   noAudio: boolean
+  frame: FrameFormat
 }
 
 const PREROLL_MS = 1500
@@ -149,7 +167,7 @@ export function buildEncodeArgs(request: ProcessRequest, encoder: EncoderId, ton
     ...HEAD,
     ...seekArgs(request, true),
     ...maps(request.noAudio),
-    ...colorFilter(request.probe, toneMapping),
+    ...videoFilters(request, toneMapping),
     ...ENCODER_ARGS[encoder],
     ...(request.noAudio ? [] : AAC_ARGS),
     ...TAIL,
@@ -187,3 +205,77 @@ export function createProgressReader(onUpdate: (timeMs: number, summary: string)
     return true
   }
 }
+
+/** Один кадр у повній якості. */
+export const buildFrameArgs = (input: string, output: string, timeMs: number): string[] => [
+  '-y',
+  '-hide_banner',
+  '-ss',
+  sec(timeMs),
+  '-i',
+  input,
+  '-frames:v',
+  '1',
+  '-update',
+  '1',
+  output
+]
+
+/** Відбитки параметрів кодування: однакові кліпи можна склеїти без перекодування. */
+export const buildSignatureArgs = (path: string): string[] => [
+  '-v',
+  'error',
+  '-show_data_hash',
+  'MD5',
+  '-show_entries',
+  'stream=codec_name,width,height,pix_fmt,r_frame_rate,time_base,sample_rate,channels,extradata_hash',
+  '-of',
+  'csv=p=0',
+  path
+]
+
+/** Приводить кліп до спільного розміру й частоти перед склейкою. */
+export function buildNormalizeArgs(
+  input: string,
+  output: string,
+  target: { width: number; height: number; fps: number; withAudio: boolean },
+  encoder: EncoderId
+): string[] {
+  const { width, height, fps, withAudio } = target
+  const even = (n: number): number => Math.floor(n / 2) * 2
+  const size = `${even(width)}:${even(height)}`
+  return [
+    ...HEAD,
+    '-i',
+    input,
+    ...maps(!withAudio),
+    '-vf',
+    `scale=${size}:force_original_aspect_ratio=decrease,pad=${size}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}`,
+    ...ENCODER_ARGS[encoder],
+    ...(withAudio ? [...AAC_ARGS, '-ac', '2'] : []),
+    '-video_track_timescale',
+    '90000',
+    ...TAIL,
+    output
+  ]
+}
+
+export const buildConcatArgs = (list: string, output: string): string[] => [
+  ...HEAD,
+  '-f',
+  'concat',
+  '-safe',
+  '0',
+  '-i',
+  list,
+  '-map',
+  '0',
+  '-c',
+  'copy',
+  ...TAIL,
+  output
+]
+
+/** Список для concat: апостроф у шляху закриває лапки, тому його екрануємо. */
+export const concatList = (paths: string[]): string =>
+  paths.map((path) => `file '${path.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`).join('\n') + '\n'

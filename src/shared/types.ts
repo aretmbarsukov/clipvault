@@ -2,12 +2,15 @@ export type Quality = '2160' | '1440' | '1080' | 'best'
 export type CookiesBrowser = 'none' | 'chrome' | 'edge' | 'firefox'
 export type ProjectStatus = 'active' | 'done' | 'cleaned'
 export type ClipStatus = 'idle' | 'queued' | 'downloading' | 'converting' | 'checking' | 'done' | 'error'
+/** crop: обрізати до 9:16 по центру; blur: увесь кадр на розмитому фоні 9:16. */
+export type FrameFormat = 'original' | 'crop' | 'blur'
 export type EncoderId = 'cpu' | 'nvenc' | 'amf' | 'qsv'
 export type EncoderChoice = 'auto' | EncoderId
 export type DeleteMode = 'trash' | 'permanent'
 
 export interface DownloadOptions {
   quality: Quality
+  frame: FrameFormat
   /** Брати SDR-потік, якщо він є. */
   preferSdr: boolean
   /** Діє лише без preferSdr: не перекодовувати HDR, навіть якщо ввімкнено h264. */
@@ -59,6 +62,18 @@ export interface Clip {
   orphan: boolean
 }
 
+export interface VideoChapter {
+  startSec: number
+  endSec: number
+  title: string
+}
+
+export interface HeatPoint {
+  startSec: number
+  endSec: number
+  value: number
+}
+
 export interface VideoMeta {
   title: string
   channel: string
@@ -66,6 +81,9 @@ export interface VideoMeta {
   thumbnail: string | null
   maxHeight: number | null
   vertical: boolean
+  chapters: VideoChapter[]
+  /** Графік «найчастіше переглядають» з YouTube, значення від 0 до 1. */
+  heatmap: HeatPoint[]
 }
 
 export interface Source {
@@ -137,7 +155,15 @@ export interface UpdateState {
   newVersion: string | null
 }
 
+/** Окрема довга дія над проєктом: склейка або завантаження звуку. */
+export interface TaskState {
+  projectId: string
+  label: string
+  percent: number | null
+}
+
 export interface AppSnapshot {
+  task: TaskState | null
   update: UpdateState
   settings: Settings
   projects: Project[]
@@ -158,11 +184,14 @@ export type AppEvent =
   | { type: 'progress'; projectId: string; sourceId: string; clipId: string; percent: number }
   | { type: 'queue'; queue: QueueState }
   | { type: 'update'; update: UpdateState }
+  | { type: 'task'; task: TaskState | null }
+  | { type: 'preview'; videoId: string; percent: number }
   | { type: 'log'; lines: LogLine[] }
   | { type: 'toast'; kind: 'success' | 'error' | 'info'; message: string }
 
 export const DEFAULT_OPTIONS: DownloadOptions = {
   quality: '2160',
+  frame: 'original',
   preferSdr: true,
   keepHdr: true,
   precise: true,
@@ -199,4 +228,10 @@ export const ENCODERS: { value: EncoderChoice; label: string }[] = [
   { value: 'amf', label: ENCODER_LABELS.amf },
   { value: 'nvenc', label: ENCODER_LABELS.nvenc },
   { value: 'qsv', label: ENCODER_LABELS.qsv }
+]
+
+export const FRAMES: { value: FrameFormat; label: string }[] = [
+  { value: 'original', label: 'Як в оригіналі' },
+  { value: 'crop', label: '9:16, обрізати' },
+  { value: 'blur', label: '9:16, розмитий фон' }
 ]

@@ -1,9 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { ENCODER_LABELS, ENCODERS, type CleanupPreview, type DeleteMode, type Environment, type Settings } from '@shared/types'
+import { shiftTimecodes } from '@shared/timecode-tools'
+import { CHANGELOG } from '../changelog'
 import { api } from '../lib/api'
 import { allClips, errorText, files, formatBytes } from '../lib/format'
-import { checkEnvironment, closeModal, openModal, selectProject, toast, updateSettings, useStore, type ModalState } from '../store'
+import { checkEnvironment, closeModal, editTimecodes, openModal, selectProject, toast, updateSettings, useStore, type ModalState } from '../store'
 import { EnvironmentList } from './Environment'
+import { ClipModal } from './ClipModal'
+import { MarkerModal } from './MarkerModal'
 import { OptionsForm } from './Options'
 import { Button, FolderField, Modal, Select } from './ui'
 
@@ -120,7 +124,7 @@ function usePreview(ids: string[]): { preview: CleanupPreview | null; failed: st
 
 const ForeignNote = ({ count }: { count: number }): ReactNode =>
   count > 0 && (
-    <p className="text-muted mt-2">У папці є ще {files(count)}, які створив не ClipVault. Вони залишаться на місці.</p>
+    <p className="text-muted mt-2">У папці є ще {files(count)}, що не є кліпами. Вони залишаться на місці.</p>
   )
 
 function CleanupModal({ projectIds, bulk }: { projectIds: string[]; bulk: boolean }): ReactNode {
@@ -335,10 +339,84 @@ function UpdateRow(): ReactNode {
       <p className="text-muted">
         Версія {update.currentVersion}, {text}
       </p>
-      {(update.status === 'idle' || update.status === 'error') && (
-        <Button onClick={() => void api.checkForUpdates()}>Перевірити</Button>
-      )}
+      <div className="flex gap-2">
+        <Button kind="ghost" onClick={() => openModal({ type: 'whatsNew' })}>
+          Що нового
+        </Button>
+        {(update.status === 'idle' || update.status === 'error') && (
+          <Button onClick={() => void api.checkForUpdates()}>Перевірити</Button>
+        )}
+      </div>
     </div>
+  )
+}
+
+function WhatsNewModal(): ReactNode {
+  const latest = CHANGELOG[0]
+  if (!latest) return null
+  return (
+    <Modal
+      title={`Що нового у версії ${latest.version}`}
+      width={520}
+      onClose={closeModal}
+      footer={
+        <Button kind="primary" onClick={closeModal}>
+          Зрозуміло
+        </Button>
+      }
+    >
+      <dl className="space-y-3.5">
+        {latest.items.map(({ title, text }) => (
+          <div key={title}>
+            <dt className="font-medium">{title}</dt>
+            <dd className="text-muted">{text}</dd>
+          </div>
+        ))}
+      </dl>
+    </Modal>
+  )
+}
+
+function ShiftModal({ projectId, sourceId }: { projectId: string; sourceId: string }): ReactNode {
+  const source = useStore((s) => s.projects.find((p) => p.id === projectId)?.sources.find((x) => x.id === sourceId))
+  const [start, setStart] = useState('-1')
+  const [end, setEnd] = useState('1')
+  if (!source) return null
+  const ms = (value: string): number => Math.round((Number(value.replace(',', '.')) || 0) * 1000)
+  const apply = (event: FormEvent): void => {
+    event.preventDefault()
+    const duration = source.meta?.durationSec ?? null
+    void editTimecodes(projectId, source, (text) => shiftTimecodes(text, ms(start), ms(end), duration)).then((ok) => ok && closeModal())
+  }
+  const fields = [
+    { label: 'Початок, с', value: start, set: setStart },
+    { label: 'Кінець, с', value: end, set: setEnd }
+  ]
+  return (
+    <Modal
+      title="Зсунути або розширити всі відрізки"
+      onClose={closeModal}
+      footer={
+        <>
+          <Button kind="ghost" onClick={closeModal}>
+            Скасувати
+          </Button>
+          <Button kind="primary" type="submit" form="shift">
+            Застосувати
+          </Button>
+        </>
+      }
+    >
+      <p className="text-muted">Мінус зсуває раніше, плюс пізніше. Наприклад, −1 і 1 додають по секунді запасу з обох боків.</p>
+      <form id="shift" onSubmit={apply} className="mt-4 grid grid-cols-2 gap-4">
+        {fields.map(({ label, value, set }) => (
+          <label key={label} className="block">
+            <span className="text-muted mb-1.5 block text-xs">{label}</span>
+            <input type="number" step="0.1" value={value} onChange={(event) => set(event.target.value)} className="field tabular-nums" />
+          </label>
+        ))}
+      </form>
+    </Modal>
   )
 }
 
@@ -378,6 +456,14 @@ export function Modals(): ReactNode {
       return <CleanupModal {...modal} />
     case 'deleteProject':
       return <DeleteProjectModal projectId={modal.projectId} />
+    case 'marker':
+      return <MarkerModal {...modal} />
+    case 'clip':
+      return <ClipModal key={modal.clipId} {...modal} />
+    case 'shift':
+      return <ShiftModal {...modal} />
+    case 'whatsNew':
+      return <WhatsNewModal />
     case 'confirm':
       return <ConfirmModal {...modal} />
     default:

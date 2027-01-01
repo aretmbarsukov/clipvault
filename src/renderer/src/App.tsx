@@ -5,9 +5,17 @@ import { ProjectView } from './components/ProjectView'
 import { Sidebar } from './components/Sidebar'
 import { Toasts } from './components/Toasts'
 import { Welcome } from './components/Welcome'
-import { openModal, startDownloads, useStore } from './store'
+import { addLinks, openModal, startDownloads, useStore } from './store'
 
 function useShortcuts(): void {
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent): void => {
+      const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement
+      if (!typing && !useStore.getState().modal) void addLinks(event.clipboardData?.getData('text/plain') ?? '')
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       const { modal, projects, selectedId, queue } = useStore.getState()

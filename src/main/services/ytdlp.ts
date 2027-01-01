@@ -76,6 +76,42 @@ export function buildDownloadArgs(
   ]
 }
 
+/** Легка копія всього відео для розмітки: H.264 до 480p, щоб відкривалася швидко. */
+export const buildPreviewArgs = (url: string, cookies: CookiesBrowser, ffmpegPath: string): string[] => [
+  ...commonArgs(cookies, ffmpegPath),
+  '--force-overwrites',
+  '--newline',
+  '--no-mtime',
+  '-f',
+  'bestvideo[vcodec^=avc1][height<=480]+bestaudio[ext=m4a]/best[ext=mp4][height<=480]/bestvideo[height<=480]+bestaudio/best',
+  '--merge-output-format',
+  'mp4',
+  '-o',
+  'preview.%(ext)s',
+  '--',
+  url
+]
+
+export const buildAudioArgs = (url: string, cookies: CookiesBrowser, ffmpegPath: string): string[] => [
+  ...commonArgs(cookies, ffmpegPath),
+  '--force-overwrites',
+  '--newline',
+  '--no-mtime',
+  '-f',
+  'bestaudio/best',
+  '-S',
+  'lang',
+  '-x',
+  '--audio-format',
+  'mp3',
+  '--audio-quality',
+  '0',
+  '-o',
+  'audio.%(ext)s',
+  '--',
+  url
+]
+
 /** Відсоток з рядка yt-dlp або ffmpeg; null, якщо це не рядок прогресу. */
 export function parseProgress(line: string, durationMs: number): number | null {
   const time = /\btime=(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(line)
@@ -92,6 +128,10 @@ export const isProgressLine = (line: string): boolean => /^(frame=|size=)|^\[dow
 export function parseMeta(json: string): VideoMeta {
   const data = JSON.parse(json) as Record<string, unknown>
   const text = (key: string): string => (typeof data[key] === 'string' ? (data[key] as string) : '')
+  const ranges = (key: string): { startSec: number; endSec: number; raw: Record<string, unknown> }[] =>
+    (Array.isArray(data[key]) ? (data[key] as Record<string, unknown>[]) : [])
+      .map((raw) => ({ startSec: Number(raw.start_time), endSec: Number(raw.end_time), raw }))
+      .filter((r) => Number.isFinite(r.startSec) && Number.isFinite(r.endSec))
   const formats = Array.isArray(data.formats) ? (data.formats as Record<string, unknown>[]) : []
   // Менша сторона кадру: для вертикального 1080×1920 це 1080.
   const sides = formats.map((f) => Math.min(Number(f.height) || 0, Number(f.width) || Infinity)).filter((n) => n > 0)
@@ -105,7 +145,9 @@ export function parseMeta(json: string): VideoMeta {
     durationSec: typeof data.duration === 'number' ? data.duration : null,
     thumbnail: text('thumbnail').startsWith('https://') ? text('thumbnail') : null,
     maxHeight: sides.length ? Math.max(...sides) : null,
-    vertical: largest.height > largest.width
+    vertical: largest.height > largest.width,
+    chapters: ranges('chapters').map(({ startSec, endSec, raw }) => ({ startSec, endSec, title: String(raw.title ?? '') })),
+    heatmap: ranges('heatmap').map(({ startSec, endSec, raw }) => ({ startSec, endSec, value: Number(raw.value) || 0 }))
   }
 }
 

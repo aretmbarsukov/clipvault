@@ -1,6 +1,6 @@
 import { statfs, stat } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
-import { clipboard, dialog, shell, type BrowserWindow } from 'electron'
+import { app, clipboard, dialog, shell, type BrowserWindow } from 'electron'
 import { watchUrl } from '@shared/youtube'
 import type { ApiHandlers } from '@shared/ipc'
 import type { DeleteMode, LogLine, ProjectStatus, Settings } from '@shared/types'
@@ -8,7 +8,9 @@ import { clipPath } from './folders'
 import { run } from './services/process'
 import type { ClipRef, Projects } from './projects'
 import type { DownloadQueue } from './queue'
+import type { Previews } from './previews'
 import { toSettings } from './sanitize'
+import type { Tasks } from './tasks'
 import type { Capabilities } from './services/capabilities'
 import type { Updater } from './updater'
 import { checkEnvironment, validateExecutable, ytDlpCommand } from './tools'
@@ -19,6 +21,8 @@ interface Deps {
   queue: DownloadQueue
   capabilities: Capabilities
   updater: Updater
+  tasks: Tasks
+  previews: Previews
   /** Завершує процеси й зберігає дані перед виходом. */
   prepareQuit: () => Promise<void>
   window: () => BrowserWindow | null
@@ -35,10 +39,20 @@ const mode = (value: unknown): DeleteMode => (value === 'permanent' ? 'permanent
 const statuses: ProjectStatus[] = ['active', 'done', 'cleaned']
 
 export function createHandlers(deps: Deps): ApiHandlers {
-  const { projects, queue, settings } = deps
+  const { projects, queue, settings, tasks, previews } = deps
+
+  const requireNoTask = (projectId: string): void => {
+    if (tasks.isBusy(projectId)) throw new Error(`Спершу дочекайтеся: ${tasks.state()?.label.toLowerCase()}`)
+  }
+  const videoIdOf = (projectId: string, sourceId: string): string => {
+    const videoId = projects.get(projectId).sources.find((s) => s.id === sourceId)?.videoId
+    if (!videoId) throw new Error('Вставте посилання на відео YouTube')
+    return videoId
+  }
 
   const requireIdle = (projectId: string): void => {
     if (queue.isBusy(projectId)) throw new Error('Спершу зупиніть завантаження цього проєкту')
+    requireNoTask(projectId)
   }
 
   const clipFile = async (projectId: string, ref: ClipRef): Promise<string> => {
@@ -51,6 +65,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
   }
 
   const start = async (projectId: string, refs: ClipRef[]): Promise<number> => {
+    requireNoTask(projectId)
     await projects.ensureFolder(projectId)
     const count = queue.enqueue(projectId, refs)
     // «Очищено» або «Готово» більше не відповідає дійсності, щойно файли качаються знову.
@@ -65,7 +80,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
   }
 
   return {
-    getSnapshot: () => ({ update: deps.updater.state(), settings: settings.get(), projects: projects.all(), queue: queue.state(), notice: deps.takeNotice() }),
+    getSnapshot: () => ({ task: tasks.state(), update: deps.updater.state(), settings: settings.get(), projects: projects.all(), queue: queue.state(), notice: deps.takeNotice() }),
 
     async getDiskInfo() {
       // Кореневої папки може ще не бути: піднімаємося до найближчої наявної.
@@ -79,7 +94,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     checkForUpdates: () => deps.updater.check(),
 
     async installUpdate() {
-      if (queue.state().activeProjectId) throw new Error('Дочекайтеся завершення завантажень або зупиніть їх')
+      if (queue.state().activeProjectId || tasks.state()) throw new Error('Дочекайтеся завершення завантажень або зупиніть їх')
       await deps.prepareQuit()
       deps.updater.install()
     },
@@ -120,7 +135,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     duplicateProject: (id) => projects.duplicate(id),
 
     async deleteProject(id, deleteMode) {
-      await queue.stop(id)
+      await Promise.all([queue.stop(id), tasks.cancel(id)])
       await projects.remove(id, mode(deleteMode))
     },
 
@@ -132,7 +147,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
       if (problem) throw new Error(problem)
     },
 
-    addSource: (projectId) => projects.addSource(projectId),
+    addSource: (projectId, url) => projects.addSource(projectId, text(url)),
     updateSource: (projectId, sourceId, patch) => projects.updateSource(projectId, sourceId, patch),
 
     async removeSource(projectId, sourceId) {
@@ -142,8 +157,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
 
     async fetchMeta(projectId, sourceId) {
       const project = projects.get(projectId)
-      const videoId = project.sources.find((s) => s.id === sourceId)?.videoId
-      if (!videoId) throw new Error('Вставте посилання на відео YouTube')
+      const videoId = videoIdOf(projectId, sourceId)
       const current = settings.get()
       const args = buildMetaArgs(watchUrl(videoId), project.options.cookies, current.ffmpegPath)
       let result
@@ -160,6 +174,27 @@ export function createHandlers(deps: Deps): ApiHandlers {
       if (result.stalled) throw new Error('YouTube не відповідає. Спробуйте ще раз')
       if (result.code !== 0) throw new Error(explainError(result.lines).message)
       projects.setMeta(projectId, sourceId, videoId, parseMeta(result.stdout))
+    },
+
+    preparePreview: (projectId, sourceId) =>
+      previews.prepare(videoIdOf(projectId, sourceId), projects.get(projectId).options.cookies),
+    cancelPreview: () => previews.cancel(),
+
+    downloadAudio: (projectId, sourceId) => tasks.downloadAudio(projectId, sourceId),
+    cancelTask: () => tasks.cancel(),
+    saveFrame: (projectId, sourceId, clipId, timeMs) => tasks.saveFrame(projectId, { sourceId, clipId }, Number(timeMs) || 0),
+
+    async mergeClips(projectId) {
+      if (queue.isBusy(projectId)) throw new Error('Дочекайтеся, доки кліпи завантажаться')
+      await projects.rescan(projectId)
+      await tasks.mergeClips(projectId)
+    },
+
+    async dragClips(projectId, clips) {
+      const files = await Promise.all(clips.map((ref) => clipFile(projectId, ref)))
+      if (!files[0]) return
+      const icon = await app.getFileIcon(files[0], { size: 'normal' })
+      deps.window()?.webContents.startDrag({ file: files[0], files, icon })
     },
 
     async startDownloads(projectId, startMode) {
@@ -189,6 +224,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     },
 
     async deleteClip(projectId, sourceId, clipId) {
+      requireNoTask(projectId)
       const status = projects.findClip(projectId, { sourceId, clipId })?.clip.status
       if (status !== 'done') throw new Error('Цей кліп зараз обробляється')
       await projects.deleteClip(projectId, { sourceId, clipId })

@@ -1,12 +1,12 @@
-import { Download, FolderSearch, Play, RotateCw, Trash2 } from 'lucide-react'
+import { Combine, Download, FolderSearch, GripVertical, Play, RotateCw, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { codecLabel, compatibilityIssues, resolutionLabel } from '@shared/media'
 import { formatTime } from '@shared/timecodes'
 import type { Clip, MediaInfo, Project, Source } from '@shared/types'
 import { api } from '../lib/api'
 import { allClips, formatBytes } from '../lib/format'
-import { attempt, progressKey, useStore } from '../store'
-import { IconButton } from './ui'
+import { attempt, openModal, progressKey, useStore } from '../store'
+import { Button, IconButton } from './ui'
 
 const LABELS: Record<Clip['status'], string> = {
   idle: 'Не завантажено',
@@ -70,13 +70,28 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
   const percent = useStore((s) => s.progress[progressKey(projectId, source.id, clip.id)])
   const running = clip.status === 'downloading' || clip.status === 'converting'
   const args = [projectId, source.id, clip.id] as const
+  const ready = clip.fileName !== null && clip.status === 'done'
+  const preview = (): void => openModal({ type: 'clip', projectId, sourceId: source.id, clipId: clip.id })
   return (
-    <li className="relative px-4 py-2">
+    <li
+      className={`relative px-4 py-2 ${ready ? 'hover:bg-raised transition-colors' : ''}`}
+      draggable={ready}
+      onDragStart={(event) => {
+        event.preventDefault()
+        void attempt(() => api.dragClips(projectId, [{ sourceId: source.id, clipId: clip.id }]))
+      }}
+    >
       <div className="flex min-h-7 items-center gap-4">
         <span className="text-faint w-5 shrink-0 text-right tabular-nums">{clip.orphan ? '·' : clip.number}</span>
-        <span className="w-36 shrink-0 tabular-nums">
+        <button
+          type="button"
+          disabled={!ready}
+          title={ready ? 'Переглянути. Кліп можна перетягнути в CapCut або DaVinci' : undefined}
+          onClick={preview}
+          className="enabled:hover:decoration-fg decoration-line-strong w-36 shrink-0 text-left tabular-nums underline-offset-3 enabled:underline"
+        >
           {formatTime(clip.startMs)}–{formatTime(clip.endMs)}
-        </span>
+        </button>
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
           <span className="text-muted max-w-full truncate empty:hidden" title={clip.fileName ?? clip.label}>
             {clip.orphan ? <span className="text-faint">{clip.label ? `${clip.label}, ` : ''}немає у списку таймкодів</span> : clip.label}
@@ -138,10 +153,40 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
 export function ClipList({ project }: { project: Project }): ReactNode {
   const clips = allClips(project)
   const done = clips.filter((c) => c.fileName).length
+  const task = useStore((s) => s.task)
+  const busy = useStore((s) => Boolean(s.queue.remaining[project.id]))
+  const ready = project.sources.flatMap((s) =>
+    s.clips.filter((c) => c.fileName && c.status === 'done' && !c.orphan).map((c) => ({ sourceId: s.id, clipId: c.id }))
+  )
   return (
     <section aria-label="Кліпи">
-      <div className="mb-2 flex items-baseline justify-between">
-        <h2 className="font-medium">Кліпи</h2>
+      <div className="mb-2 flex min-h-7 items-center gap-2">
+        <h2 className="flex-1 font-medium">Кліпи</h2>
+        {ready.length > 1 && (
+          <>
+            <div
+              draggable
+              onDragStart={(event) => {
+                event.preventDefault()
+                void attempt(() => api.dragClips(project.id, ready))
+              }}
+              title="Затисніть і перетягніть на таймлайн CapCut або DaVinci"
+              className="text-muted hover:bg-hover hover:text-fg flex h-7 cursor-grab items-center gap-1.5 rounded-md px-2 text-xs transition-colors"
+            >
+              <GripVertical size={14} aria-hidden />
+              Перетягнути всі
+            </div>
+            <Button
+              kind="ghost"
+              icon={Combine}
+              className="h-7 px-2 text-xs"
+              disabled={busy || task !== null}
+              onClick={() => void attempt(() => api.mergeClips(project.id))}
+            >
+              Склеїти в один файл
+            </Button>
+          </>
+        )}
         {clips.length > 0 && (
           <span className="text-muted text-xs tabular-nums">
             {done} з {clips.length} на диску

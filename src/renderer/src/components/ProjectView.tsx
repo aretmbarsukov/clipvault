@@ -240,6 +240,25 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
   )
 }
 
+function TaskBar({ projectId }: { projectId: string }): ReactNode {
+  const task = useStore((s) => s.task)
+  if (task?.projectId !== projectId) return null
+  return (
+    <div className="border-line relative shrink-0 border-t px-8 py-2">
+      <div className="mx-auto flex max-w-230 items-center justify-between">
+        <p className="tabular-nums" aria-live="polite">
+          {task.label}
+          {task.percent === null ? '…' : ` (${Math.round(task.percent)}%)`}
+        </p>
+        <Button kind="ghost" className="h-7" onClick={() => void attempt(() => api.cancelTask())}>
+          Скасувати
+        </Button>
+      </div>
+      <span className="bg-fg absolute bottom-0 left-0 h-px transition-[width] duration-300" style={{ width: `${task.percent ?? 0}%` }} />
+    </div>
+  )
+}
+
 export function ProjectView({ project }: { project: Project }): ReactNode {
   const remaining = useStore((s) => s.queue.remaining[project.id] ?? 0)
   const busy = remaining > 0
@@ -258,7 +277,7 @@ export function ProjectView({ project }: { project: Project }): ReactNode {
           {project.sources.map((source, index) => (
             <SourceCard key={source.id} projectId={project.id} source={source} index={index} total={project.sources.length} locked={busy} />
           ))}
-          <Button kind="ghost" icon={Plus} className="-ml-2" onClick={() => void attempt(() => api.addSource(project.id))}>
+          <Button kind="ghost" icon={Plus} className="-ml-2" onClick={() => void attempt(() => api.addSource(project.id, ''))}>
             Додати відео
           </Button>
           <OptionsSection project={project} busy={busy} />
@@ -267,6 +286,7 @@ export function ProjectView({ project }: { project: Project }): ReactNode {
           </div>
         </div>
       </div>
+      <TaskBar projectId={project.id} />
       <ActionBar project={project} remaining={remaining} />
     </>
   )

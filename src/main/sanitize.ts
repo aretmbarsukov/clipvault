@@ -17,6 +17,7 @@ export function toOptions(value: unknown, base: DownloadOptions = DEFAULT_OPTION
   const raw = isObject(value) ? value : {}
   return {
     quality: oneOf(raw.quality, ['2160', '1440', '1080', 'best'], base.quality),
+    frame: oneOf(raw.frame, ['original', 'crop', 'blur'], base.frame),
     preferSdr: bool(raw.preferSdr, base.preferSdr),
     keepHdr: bool(raw.keepHdr, base.keepHdr),
     precise: bool(raw.precise, base.precise),
@@ -46,7 +47,9 @@ function toMeta(value: unknown): VideoMeta | null {
     durationSec: typeof value.durationSec === 'number' ? value.durationSec : null,
     thumbnail: str(value.thumbnail) || null,
     maxHeight: typeof value.maxHeight === 'number' ? value.maxHeight : null,
-    vertical: bool(value.vertical, false)
+    vertical: bool(value.vertical, false),
+    chapters: list(value.chapters).map((c) => ({ startSec: num(c.startSec), endSec: num(c.endSec), title: str(c.title) })),
+    heatmap: list(value.heatmap).map((p) => ({ startSec: num(p.startSec), endSec: num(p.endSec), value: num(p.value) }))
   }
 }
 

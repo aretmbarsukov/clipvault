@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
-import { COOKIES, QUALITIES, type DownloadOptions } from '@shared/types'
+import { COOKIES, FRAMES, QUALITIES, type DownloadOptions } from '@shared/types'
 import { Select, Toggle } from './ui'
 
 export function describeOptions(options: DownloadOptions): string {
   return [
     QUALITIES.find((q) => q.value === options.quality)?.label,
+    options.frame === 'original' ? null : '9:16',
     options.preferSdr ? 'SDR' : options.keepHdr ? 'оригінал HDR' : null,
     options.precise ? 'точна порізка' : 'порізка по ключових кадрах',
     options.h264 ? 'H.264 8-bit' : null,
@@ -27,8 +28,9 @@ export function OptionsForm({
 }): ReactNode {
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-4">
         <Select label="Якість" value={value.quality} options={QUALITIES} disabled={disabled} onChange={(quality) => onChange({ quality })} />
+        <Select label="Формат кадру" value={value.frame} options={FRAMES} disabled={disabled} onChange={(frame) => onChange({ frame })} />
         <Select label="Cookies з браузера" value={value.cookies} options={COOKIES} disabled={disabled} onChange={(cookies) => onChange({ cookies })} />
         <label className="block">
           <span className="text-muted mb-1.5 block text-xs">Пауза між кліпами, с</span>

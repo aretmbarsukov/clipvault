@@ -32,10 +32,14 @@ export interface ClipVaultApi {
   rescanProject(id: string): void
   openProjectFolder(id: string): void
 
-  addSource(projectId: string): void
+  addSource(projectId: string, url: string): void
   updateSource(projectId: string, sourceId: string, patch: { url?: string; timecodes?: string }): void
   removeSource(projectId: string, sourceId: string): void
   fetchMeta(projectId: string, sourceId: string): void
+  /** Завантажує легку копію відео для розмітки. Завершується, коли її можна відтворювати. */
+  preparePreview(projectId: string, sourceId: string): void
+  cancelPreview(): void
+  downloadAudio(projectId: string, sourceId: string): void
 
   startDownloads(projectId: string, mode: 'missing' | 'all'): number
   retryClip(projectId: string, sourceId: string, clipId: string): void
@@ -44,6 +48,11 @@ export interface ClipVaultApi {
   openClip(projectId: string, sourceId: string, clipId: string): void
   revealClip(projectId: string, sourceId: string, clipId: string): void
   deleteClip(projectId: string, sourceId: string, clipId: string): void
+  dragClips(projectId: string, clips: { sourceId: string; clipId: string }[]): void
+  /** Повертає ім'я збереженого PNG. */
+  saveFrame(projectId: string, sourceId: string, clipId: string, timeMs: number): string
+  mergeClips(projectId: string): void
+  cancelTask(): void
 
   previewCleanup(projectIds: string[]): CleanupPreview
   cleanup(projectIds: string[], mode: DeleteMode): void
@@ -73,12 +82,19 @@ const channelMap: Record<Channel, true> = {
   updateSource: true,
   removeSource: true,
   fetchMeta: true,
+  preparePreview: true,
+  cancelPreview: true,
+  downloadAudio: true,
   startDownloads: true,
   retryClip: true,
   stopDownloads: true,
   openClip: true,
   revealClip: true,
   deleteClip: true,
+  dragClips: true,
+  saveFrame: true,
+  mergeClips: true,
+  cancelTask: true,
   previewCleanup: true,
   cleanup: true
 }

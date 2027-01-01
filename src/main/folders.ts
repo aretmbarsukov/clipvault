@@ -19,7 +19,7 @@ export async function measureFolder(folder: string): Promise<FolderStats> {
     for (const entry of entries) {
       const path = join(dir, entry.name)
       // Символічні посилання ведуть за межі проєкту, тому їх пропускаємо.
-      if (entry.isDirectory() && entry.name !== TEMP_DIR) await visit(path)
+      if (entry.isDirectory() && !entry.name.startsWith(TEMP_DIR)) await visit(path)
       else if (entry.isFile()) {
         const info = await lstat(path).catch(() => null)
         if (info) {
@@ -53,8 +53,12 @@ export function clipPath(project: Pick<Project, 'folder'>, fileName: string): st
   return path
 }
 
-export const removeTemp = (folder: string): Promise<void> =>
-  rm(join(folder, TEMP_DIR), { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
+export async function removeTemp(folder: string): Promise<void> {
+  const names = await readdir(folder).catch(() => [])
+  for (const name of names.filter((n) => n.startsWith(TEMP_DIR))) {
+    await rm(join(folder, name), { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
+  }
+}
 
 export const samePath = (a: string, b: string): boolean => {
   const key = (path: string): string => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path))
