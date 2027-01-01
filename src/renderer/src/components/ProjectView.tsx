@@ -1,0 +1,273 @@
+import { ChevronDown, ChevronRight, CopyPlus, Download, Ellipsis, FolderOpen, Pencil, Plus, RotateCw, Square, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { formatTime, parseTimecodes } from '@shared/timecodes'
+import type { Project, ProjectStatus } from '@shared/types'
+import { api } from '../lib/api'
+import { allClips, clipsCount, files, formatBytes, formatDate, formatDateTime, segmentsCount, STATUS } from '../lib/format'
+import { attempt, openModal, selectProject, startDownloads, useStore } from '../store'
+import { ClipList } from './ClipList'
+import { describeOptions, OptionsForm } from './Options'
+import { SourceCard } from './SourceCard'
+import { Button, IconButton, Menu } from './ui'
+
+function Title({ project, editing, setEditing }: { project: Project; editing: boolean; setEditing: (value: boolean) => void }): ReactNode {
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (editing) input.current?.select()
+  }, [editing])
+
+  if (!editing) {
+    return (
+      <h1 className="min-w-0">
+        <button
+          type="button"
+          title="Перейменувати"
+          onClick={() => setEditing(true)}
+          className="hover:bg-raised -mx-1.5 block max-w-full truncate rounded-md px-1.5 text-left text-xl leading-8 font-semibold transition-colors"
+        >
+          {project.name}
+        </button>
+      </h1>
+    )
+  }
+  const save = (name: string): void => {
+    setEditing(false)
+    if (name.trim() && name.trim() !== project.name) void attempt(() => api.updateProject(project.id, { name }))
+  }
+  return (
+    <input
+      ref={input}
+      autoFocus
+      defaultValue={project.name}
+      maxLength={120}
+      aria-label="Назва проєкту"
+      onBlur={(event) => save(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur()
+        if (event.key === 'Escape') {
+          event.currentTarget.value = project.name
+          event.currentTarget.blur()
+        }
+      }}
+      className="bg-raised -mx-1.5 h-8 w-full min-w-0 rounded-md px-1.5 text-xl font-semibold select-text focus:outline-none"
+    />
+  )
+}
+
+function Header({ project, busy }: { project: Project; busy: boolean }): ReactNode {
+  const [editing, setEditing] = useState(false)
+  const [note, setNote] = useState(project.note)
+  const hasFiles = allClips(project).some((c) => c.fileName)
+
+  const setStatus = (status: ProjectStatus): void => {
+    // «Очищено» означає, що файлів немає, тому спершу пропонуємо їх прибрати.
+    if (status === 'cleaned' && hasFiles) openModal({ type: 'cleanup', projectIds: [project.id], bulk: false })
+    else void attempt(() => api.updateProject(project.id, { status }))
+  }
+  const duplicate = (): Promise<boolean> =>
+    attempt(async () => selectProject((await api.duplicateProject(project.id)).id), 'Проєкт продубльовано')
+
+  return (
+    <header className="border-line shrink-0 border-b px-8 pb-4">
+      <div className="mx-auto max-w-230">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <Title project={project} editing={editing} setEditing={setEditing} />
+          </div>
+          <div className="flex items-center gap-2">
+            <Menu
+              trigger={(toggle, open) => (
+                <Button aria-haspopup="menu" aria-expanded={open} title="Змінити статус" disabled={busy} onClick={toggle}>
+                  <span className={`size-1.5 rounded-full ${STATUS[project.status].dot}`} aria-hidden />
+                  <span className={project.status === 'done' ? 'text-ok' : ''}>{STATUS[project.status].label}</span>
+                  <ChevronDown size={14} className="text-faint -mr-1" aria-hidden />
+                </Button>
+              )}
+              items={(['active', 'done', 'cleaned'] as const).map((status) => ({
+                label: STATUS[status].label,
+                checked: status === project.status,
+                onSelect: () => setStatus(status)
+              }))}
+            />
+            <Button icon={FolderOpen} title={project.folder} onClick={() => void attempt(() => api.openProjectFolder(project.id))}>
+              Відкрити папку
+            </Button>
+            <Button
+              icon={Trash2}
+              disabled={busy || !hasFiles}
+              onClick={() => openModal({ type: 'cleanup', projectIds: [project.id], bulk: false })}
+            >
+              Очистити ісходники
+            </Button>
+            <Menu
+              trigger={(toggle, open) => (
+                <IconButton icon={Ellipsis} label="Інші дії" aria-haspopup="menu" aria-expanded={open} className="size-8" onClick={toggle} />
+              )}
+              items={[
+                { label: 'Перейменувати', icon: Pencil, onSelect: () => setEditing(true) },
+                { label: 'Дублювати проєкт', icon: CopyPlus, onSelect: () => void duplicate() },
+                {
+                  label: 'Видалити проєкт повністю',
+                  icon: Trash2,
+                  danger: true,
+                  onSelect: () => openModal({ type: 'deleteProject', projectId: project.id })
+                }
+              ]}
+            />
+          </div>
+        </div>
+        <div className="mt-1 flex items-center gap-4">
+          <input
+            value={note}
+            maxLength={500}
+            placeholder="Нотатка: трек, BPM, ідея ролика"
+            aria-label="Нотатка"
+            onChange={(event) => {
+              setNote(event.target.value)
+              void attempt(() => api.updateProject(project.id, { note: event.target.value }))
+            }}
+            className="hover:bg-raised focus:bg-raised text-muted focus:text-fg -mx-1.5 h-7 min-w-0 flex-1 rounded-md bg-transparent px-1.5 transition-colors select-text focus:outline-none"
+          />
+          <p
+            className="text-faint shrink-0 text-xs tabular-nums"
+            title={`Створено: ${formatDateTime(project.createdAt)}\nОновлено: ${formatDateTime(project.updatedAt)}`}
+          >
+            <span className="text-muted">{formatBytes(project.stats.bytes)}</span>, {files(project.stats.files)} · створено{' '}
+            {formatDate(project.createdAt)} · оновлено {formatDate(project.updatedAt)}
+          </p>
+        </div>
+      </div>
+    </header>
+  )
+}
+
+function OptionsSection({ project, busy }: { project: Project; busy: boolean }): ReactNode {
+  const [open, setOpen] = useState(false)
+  return (
+    <section className="border-line bg-card rounded-xl border">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center gap-2.5 rounded-xl px-4 py-3 text-left"
+      >
+        <ChevronRight size={15} className={`text-muted shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden />
+        <span className="shrink-0 font-medium">Налаштування завантаження</span>
+        <span className="text-muted min-w-0 flex-1 truncate text-right text-xs">{!open && describeOptions(project.options)}</span>
+      </button>
+      {open && (
+        <div className="px-4 pt-1 pb-5">
+          <OptionsForm
+            value={project.options}
+            disabled={busy}
+            onChange={(patch) => void attempt(() => api.updateOptions(project.id, patch))}
+          />
+        </div>
+      )}
+    </section>
+  )
+}
+
+function ActionBar({ project, remaining }: { project: Project; remaining: number }): ReactNode {
+  const activeProjectId = useStore((s) => s.queue.activeProjectId)
+  const parsed = project.sources.map((s) => parseTimecodes(s.timecodes, s.meta?.durationSec ?? null))
+  const segments = parsed.reduce((sum, p) => sum + p.segments.length, 0)
+  const issues = parsed.reduce((sum, p) => sum + p.issues.length, 0)
+  const totalMs = parsed.reduce((sum, p) => sum + p.totalMs, 0)
+
+  const clips = project.sources.filter((s) => s.videoId).flatMap((s) => s.clips.filter((c) => !c.orphan))
+  const ready = clips.filter((c) => c.fileName).length
+  const missing = clips.length - ready
+  const noUrl = segments > 0 && clips.length === 0
+
+  const downloadAll = (): void => {
+    if (!ready) return void startDownloads(project, 'all')
+    openModal({
+      type: 'confirm',
+      title: 'Частина кліпів уже на диску',
+      body: `Готово ${ready} з ${clips.length}. Перекачування замінить готові файли новими, з поточними налаштуваннями.`,
+      actions: [
+        { label: 'Перекачати все', kind: 'secondary', run: () => startDownloads(project, 'all') },
+        ...(missing
+          ? [{ label: `Докачати ${clipsCount(missing)}`, kind: 'primary' as const, run: () => startDownloads(project, 'missing') }]
+          : [])
+      ]
+    })
+  }
+
+  return (
+    <div className="border-line shrink-0 border-t px-8 py-3">
+      <div className="mx-auto flex max-w-230 items-center justify-between gap-4">
+        <p className="min-w-0 tabular-nums" aria-live="polite">
+          {remaining > 0 ? (
+            <>
+              {activeProjectId === project.id ? 'Завантажується' : 'Чекає на інший проєкт'}
+              <span className="text-muted">, залишилося {clipsCount(remaining)}</span>
+            </>
+          ) : segments ? (
+            <>
+              {segmentsCount(segments)}
+              <span className="text-muted">, разом {formatTime(totalMs)}</span>
+              {noUrl && <span className="text-muted">. Додайте посилання на відео</span>}
+            </>
+          ) : (
+            <span className="text-faint">Ще немає відрізків для завантаження</span>
+          )}
+          {issues > 0 && !remaining && <span className="text-bad">, рядків з помилкою: {issues}</span>}
+        </p>
+        <div className="flex gap-2">
+          {remaining > 0 ? (
+            <Button icon={Square} onClick={() => void attempt(() => api.stopDownloads(project.id))}>
+              Зупинити
+            </Button>
+          ) : project.status === 'cleaned' ? (
+            <Button kind="primary" icon={RotateCw} disabled={!clips.length} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>
+              Завантажити знову
+            </Button>
+          ) : (
+            <>
+              <Button disabled={!missing || (!ready && !clips.some((c) => c.error))} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>
+                Докачати пропущені / помилкові
+              </Button>
+              <Button kind="primary" icon={Download} disabled={!clips.length} title="Ctrl+Enter" onClick={downloadAll}>
+                Скачати все
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function ProjectView({ project }: { project: Project }): ReactNode {
+  const remaining = useStore((s) => s.queue.remaining[project.id] ?? 0)
+  const busy = remaining > 0
+  const clips = useRef<HTMLDivElement>(null)
+  const wasBusy = useRef(busy)
+  // Після старту показуємо прогрес: зі списком на 30+ таймкодів кліпи лишаються далеко внизу.
+  useEffect(() => {
+    if (busy && !wasBusy.current) clips.current?.scrollIntoView({ behavior: 'smooth' })
+    wasBusy.current = busy
+  }, [busy])
+  return (
+    <>
+      <Header project={project} busy={busy} />
+      <div className="min-h-0 flex-1 overflow-y-auto px-5.5 py-5 [scrollbar-gutter:stable_both-edges]">
+        <div className="mx-auto max-w-230 space-y-4">
+          {project.sources.map((source, index) => (
+            <SourceCard key={source.id} projectId={project.id} source={source} index={index} total={project.sources.length} locked={busy} />
+          ))}
+          <Button kind="ghost" icon={Plus} className="-ml-2" onClick={() => void attempt(() => api.addSource(project.id))}>
+            Додати відео
+          </Button>
+          <OptionsSection project={project} busy={busy} />
+          <div ref={clips} className="scroll-mt-4 pt-3 pb-4">
+            <ClipList project={project} />
+          </div>
+        </div>
+      </div>
+      <ActionBar project={project} remaining={remaining} />
+    </>
+  )
+}

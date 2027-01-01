@@ -1,0 +1,91 @@
+@import '@fontsource-variable/inter';
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter Variable', 'Segoe UI Variable', 'Segoe UI', sans-serif;
+  --font-mono: 'Cascadia Mono', 'Cascadia Code', Consolas, ui-monospace, monospace;
+  --color-bg: #09090b;
+  --color-card: #111113;
+  --color-raised: #18181b;
+  --color-hover: #1f1f23;
+  --color-line: #27272a;
+  --color-line-strong: #3f3f46;
+  --color-fg: #fafafa;
+  --color-muted: #a1a1aa;
+  --color-faint: #85858f;
+  --color-ok: #7fb293;
+  --color-bad: #e08585;
+  --color-warn: #d3b36c;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    overflow: hidden;
+    @apply bg-bg text-fg font-sans text-[13px] leading-5 antialiased select-none;
+    font-feature-settings: 'cv11', 'ss03';
+  }
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid #71717a;
+    outline-offset: 1px;
+  }
+  ::placeholder {
+    color: var(--color-faint);
+  }
+  ::selection {
+    background: #52525b;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2e2e33;
+    border: 3px solid transparent;
+    border-radius: 8px;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #52525b;
+  }
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  dialog::backdrop {
+    background: rgb(0 0 0 / 0.6);
+  }
+}
+
+@utility drag {
+  -webkit-app-region: drag;
+}
+@utility no-drag {
+  -webkit-app-region: no-drag;
+}
+@utility field {
+  @apply bg-bg border-line text-fg hover:border-line-strong h-8 w-full rounded-md border px-2.5 transition-colors select-text;
+  &:focus {
+    outline: none;
+    border-color: #71717a;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

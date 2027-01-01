@@ -1,0 +1,204 @@
+import { statfs, stat } from 'node:fs/promises'
+import { dirname, isAbsolute } from 'node:path'
+import { clipboard, dialog, shell, type BrowserWindow } from 'electron'
+import { watchUrl } from '@shared/youtube'
+import type { ApiHandlers } from '@shared/ipc'
+import type { DeleteMode, LogLine, ProjectStatus, Settings } from '@shared/types'
+import { clipPath } from './folders'
+import { run } from './services/process'
+import type { ClipRef, Projects } from './projects'
+import type { DownloadQueue } from './queue'
+import { toSettings } from './sanitize'
+import type { Capabilities } from './services/capabilities'
+import type { Updater } from './updater'
+import { checkEnvironment, validateExecutable, ytDlpCommand } from './tools'
+import { buildMetaArgs, explainError, parseMeta } from './services/ytdlp'
+
+interface Deps {
+  projects: Projects
+  queue: DownloadQueue
+  capabilities: Capabilities
+  updater: Updater
+  /** Завершує процеси й зберігає дані перед виходом. */
+  prepareQuit: () => Promise<void>
+  window: () => BrowserWindow | null
+  settings: { get: () => Settings; set: (next: Settings) => void }
+  log: (line: LogLine) => void
+  takeNotice: () => string | null
+}
+
+const text = (value: unknown): string => {
+  if (typeof value !== 'string') throw new Error('Некоректний запит')
+  return value
+}
+const mode = (value: unknown): DeleteMode => (value === 'permanent' ? 'permanent' : 'trash')
+const statuses: ProjectStatus[] = ['active', 'done', 'cleaned']
+
+export function createHandlers(deps: Deps): ApiHandlers {
+  const { projects, queue, settings } = deps
+
+  const requireIdle = (projectId: string): void => {
+    if (queue.isBusy(projectId)) throw new Error('Спершу зупиніть завантаження цього проєкту')
+  }
+
+  const clipFile = async (projectId: string, ref: ClipRef): Promise<string> => {
+    const found = projects.findClip(text(projectId), ref)
+    if (!found?.clip.fileName) throw new Error('Файл не знайдено')
+    const path = clipPath(found.project, found.clip.fileName)
+    if (await stat(path).catch(() => null)) return path
+    await projects.rescan(projectId)
+    throw new Error('Файл уже видалено з диска')
+  }
+
+  const start = async (projectId: string, refs: ClipRef[]): Promise<number> => {
+    await projects.ensureFolder(projectId)
+    const count = queue.enqueue(projectId, refs)
+    // «Очищено» або «Готово» більше не відповідає дійсності, щойно файли качаються знову.
+    if (count && projects.get(projectId).status !== 'active') projects.update(projectId, { status: 'active' })
+    return count
+  }
+
+  const showDialog = async (options: Electron.OpenDialogOptions): Promise<string | null> => {
+    const window = deps.window()
+    const result = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  }
+
+  return {
+    getSnapshot: () => ({ update: deps.updater.state(), settings: settings.get(), projects: projects.all(), queue: queue.state(), notice: deps.takeNotice() }),
+
+    async getDiskInfo() {
+      // Кореневої папки може ще не бути: піднімаємося до найближчої наявної.
+      for (let path = settings.get().rootDir; ; path = dirname(path)) {
+        const info = await statfs(path).catch(() => null)
+        if (info) return { freeBytes: info.bavail * info.bsize }
+        if (dirname(path) === path) return { freeBytes: null }
+      }
+    },
+
+    checkForUpdates: () => deps.updater.check(),
+
+    async installUpdate() {
+      if (queue.state().activeProjectId) throw new Error('Дочекайтеся завершення завантажень або зупиніть їх')
+      await deps.prepareQuit()
+      deps.updater.install()
+    },
+
+    checkEnvironment: () => checkEnvironment(settings.get(), deps.capabilities),
+
+    async updateSettings(patch) {
+      const next = toSettings({ ...settings.get(), ...patch }, settings.get())
+      if (!isAbsolute(next.rootDir)) throw new Error('Вкажіть повний шлях до кореневої папки, наприклад D:\\ClipVault')
+      const problem =
+        (await validateExecutable(next.ytDlpPath, 'yt-dlp')) ?? (await validateExecutable(next.ffmpegPath, 'ffmpeg'))
+      if (problem) throw new Error(problem)
+      settings.set(next)
+      return next
+    },
+
+    pickFolder: (current) =>
+      showDialog({ title: 'Оберіть папку', defaultPath: text(current) || undefined, properties: ['openDirectory', 'createDirectory'] }),
+
+    pickExecutable: (title) =>
+      showDialog({
+        title: text(title),
+        properties: ['openFile'],
+        filters: process.platform === 'win32' ? [{ name: 'Програми', extensions: ['exe'] }] : []
+      }),
+
+    copyText: (value) => clipboard.writeText(text(value)),
+
+    createProject: (input) =>
+      projects.create({ name: text(input.name), note: text(input.note), folder: input.folder ? text(input.folder) : null }),
+
+    updateProject(id, patch) {
+      if (patch.status !== undefined && !statuses.includes(patch.status)) throw new Error('Невідомий статус')
+      projects.update(id, patch)
+    },
+
+    updateOptions: (id, patch) => projects.updateOptions(id, patch),
+    duplicateProject: (id) => projects.duplicate(id),
+
+    async deleteProject(id, deleteMode) {
+      await queue.stop(id)
+      await projects.remove(id, mode(deleteMode))
+    },
+
+    rescanProject: (id) => projects.rescan(id),
+
+    async openProjectFolder(id) {
+      await projects.ensureFolder(id)
+      const problem = await shell.openPath(projects.get(id).folder)
+      if (problem) throw new Error(problem)
+    },
+
+    addSource: (projectId) => projects.addSource(projectId),
+    updateSource: (projectId, sourceId, patch) => projects.updateSource(projectId, sourceId, patch),
+
+    async removeSource(projectId, sourceId) {
+      requireIdle(projectId)
+      await projects.removeSource(projectId, sourceId)
+    },
+
+    async fetchMeta(projectId, sourceId) {
+      const project = projects.get(projectId)
+      const videoId = project.sources.find((s) => s.id === sourceId)?.videoId
+      if (!videoId) throw new Error('Вставте посилання на відео YouTube')
+      const current = settings.get()
+      const args = buildMetaArgs(watchUrl(videoId), project.options.cookies, current.ffmpegPath)
+      let result
+      try {
+        result = await run(ytDlpCommand(current), args, {
+          captureStdout: true,
+          stallMs: 90_000,
+          onLine: (line) => deps.log({ text: line, transient: false })
+        }).result
+      } catch (error) {
+        const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
+        throw new Error(missing ? 'Не знайдено yt-dlp. Відкрийте «Налаштування», щоб встановити його' : (error as Error).message)
+      }
+      if (result.stalled) throw new Error('YouTube не відповідає. Спробуйте ще раз')
+      if (result.code !== 0) throw new Error(explainError(result.lines).message)
+      projects.setMeta(projectId, sourceId, videoId, parseMeta(result.stdout))
+    },
+
+    async startDownloads(projectId, startMode) {
+      await projects.rescan(projectId)
+      const refs = projects
+        .get(projectId)
+        .sources.filter((s) => s.videoId)
+        .flatMap((s) =>
+          s.clips.filter((c) => !c.orphan && (startMode === 'all' || !c.fileName)).map((c) => ({ sourceId: s.id, clipId: c.id }))
+        )
+      return start(projectId, refs)
+    },
+
+    async retryClip(projectId, sourceId, clipId) {
+      await start(projectId, [{ sourceId, clipId }])
+    },
+
+    stopDownloads: (projectId) => queue.stop(text(projectId)),
+
+    async openClip(projectId, sourceId, clipId) {
+      const problem = await shell.openPath(await clipFile(projectId, { sourceId, clipId }))
+      if (problem) throw new Error(problem)
+    },
+
+    async revealClip(projectId, sourceId, clipId) {
+      shell.showItemInFolder(await clipFile(projectId, { sourceId, clipId }))
+    },
+
+    async deleteClip(projectId, sourceId, clipId) {
+      const status = projects.findClip(projectId, { sourceId, clipId })?.clip.status
+      if (status !== 'done') throw new Error('Цей кліп зараз обробляється')
+      await projects.deleteClip(projectId, { sourceId, clipId })
+    },
+
+    previewCleanup: (ids) => projects.previewCleanup(ids),
+
+    async cleanup(ids, deleteMode) {
+      ids.forEach(requireIdle)
+      await projects.cleanup(ids, mode(deleteMode))
+    }
+  }
+}

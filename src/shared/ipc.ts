@@ -1,0 +1,106 @@
+import type {
+  AppEvent,
+  AppSnapshot,
+  CleanupPreview,
+  DeleteMode,
+  DiskInfo,
+  DownloadOptions,
+  Environment,
+  Project,
+  ProjectStatus,
+  Settings
+} from './types'
+
+/** Єдиний контракт між main і renderer. Preload і main типізуються звідси. */
+export interface ClipVaultApi {
+  getSnapshot(): AppSnapshot
+  getDiskInfo(): DiskInfo
+  checkEnvironment(): Environment
+
+  updateSettings(patch: Partial<Settings>): Settings
+  checkForUpdates(): void
+  installUpdate(): void
+  pickFolder(current: string): string | null
+  pickExecutable(title: string): string | null
+  copyText(text: string): void
+
+  createProject(input: { name: string; note: string; folder: string | null }): Project
+  updateProject(id: string, patch: { name?: string; note?: string; status?: ProjectStatus }): void
+  updateOptions(id: string, patch: Partial<DownloadOptions>): void
+  duplicateProject(id: string): Project
+  deleteProject(id: string, mode: DeleteMode): void
+  rescanProject(id: string): void
+  openProjectFolder(id: string): void
+
+  addSource(projectId: string): void
+  updateSource(projectId: string, sourceId: string, patch: { url?: string; timecodes?: string }): void
+  removeSource(projectId: string, sourceId: string): void
+  fetchMeta(projectId: string, sourceId: string): void
+
+  startDownloads(projectId: string, mode: 'missing' | 'all'): number
+  retryClip(projectId: string, sourceId: string, clipId: string): void
+  stopDownloads(projectId: string): void
+
+  openClip(projectId: string, sourceId: string, clipId: string): void
+  revealClip(projectId: string, sourceId: string, clipId: string): void
+  deleteClip(projectId: string, sourceId: string, clipId: string): void
+
+  previewCleanup(projectIds: string[]): CleanupPreview
+  cleanup(projectIds: string[], mode: DeleteMode): void
+}
+
+export type Channel = keyof ClipVaultApi
+
+// Record змушує компілятор перевірити, що жоден канал не пропущено.
+const channelMap: Record<Channel, true> = {
+  getSnapshot: true,
+  getDiskInfo: true,
+  checkEnvironment: true,
+  updateSettings: true,
+  checkForUpdates: true,
+  installUpdate: true,
+  pickFolder: true,
+  pickExecutable: true,
+  copyText: true,
+  createProject: true,
+  updateProject: true,
+  updateOptions: true,
+  duplicateProject: true,
+  deleteProject: true,
+  rescanProject: true,
+  openProjectFolder: true,
+  addSource: true,
+  updateSource: true,
+  removeSource: true,
+  fetchMeta: true,
+  startDownloads: true,
+  retryClip: true,
+  stopDownloads: true,
+  openClip: true,
+  revealClip: true,
+  deleteClip: true,
+  previewCleanup: true,
+  cleanup: true
+}
+
+export const CHANNELS = Object.keys(channelMap) as Channel[]
+export const CHANNEL_PREFIX = 'clipvault:'
+export const EVENT_CHANNEL = 'clipvault:event'
+
+/** Помилки передаються як дані: Electron інакше додає до тексту технічний префікс. */
+export type Result<T> = { ok: true; data: T } | { ok: false; error: string }
+
+export type ApiHandlers = {
+  [K in Channel]: (
+    ...args: Parameters<ClipVaultApi[K]>
+  ) => ReturnType<ClipVaultApi[K]> | Promise<ReturnType<ClipVaultApi[K]>>
+}
+
+export type BridgeApi = {
+  [K in Channel]: (...args: Parameters<ClipVaultApi[K]>) => Promise<Result<ReturnType<ClipVaultApi[K]>>>
+}
+
+export interface Bridge {
+  api: BridgeApi
+  onEvent(listener: (event: AppEvent) => void): () => void
+}
