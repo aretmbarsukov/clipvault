@@ -27,13 +27,32 @@ jobs:
       - run: npm test
       - run: npm run build
 
-      - name: Чи є вже реліз цієї версії
+      - name: Чи є вже готовий реліз цієї версії
         id: release
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
-          if gh release view "v$version" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; fi
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx latest.yml; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Зібрати й опублікувати
-        if: steps.release.outputs.exists != 'true'
-        run: npx electron-builder --win --publish always
+      - name: Зібрати
+        if: steps.release.outputs.ready != 'true'
+        run: npx electron-builder --win --publish never
+
+      - name: Запустити зібраний застосунок
+        if: steps.release.outputs.ready != 'true'
+        run: node scripts/smoke.mjs release/win-unpacked/ClipVault.exe
+        timeout-minutes: 3
+
+      # electron-builder створює реліз з кількох потоків одночасно й інколи конфліктує сам із собою.
+      # latest.yml іде останнім: доки його немає, застосунки не бачать нову версію.
+      - name: Опублікувати
+        if: steps.release.outputs.ready != 'true'
+        shell: bash
+        run: |
+          tag=${{ steps.release.outputs.tag }}
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --title "ClipVault ${tag#v}" --generate-notes
+          gh release upload "$tag" release/*.exe release/*.blockmap --clobber
+          gh release upload "$tag" release/latest.yml --clobber
