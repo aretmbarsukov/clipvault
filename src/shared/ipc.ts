@@ -8,6 +8,7 @@ import type {
   Environment,
   Project,
   ProjectStatus,
+  Quality,
   Settings
 } from './types'
 
@@ -42,7 +43,8 @@ export interface ClipVaultApi {
   downloadAudio(projectId: string, sourceId: string): void
 
   startDownloads(projectId: string, mode: 'missing' | 'all'): number
-  retryClip(projectId: string, sourceId: string, clipId: string): void
+  /** Без quality діє якість із налаштувань проєкту. */
+  retryClip(projectId: string, sourceId: string, clipId: string, quality?: Quality): void
   stopDownloads(projectId: string): void
 
   openClip(projectId: string, sourceId: string, clipId: string): void

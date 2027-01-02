@@ -50,6 +50,7 @@ function toMeta(value: unknown): VideoMeta | null {
     thumbnail: str(value.thumbnail) || null,
     maxHeight: typeof value.maxHeight === 'number' ? value.maxHeight : null,
     vertical: bool(value.vertical, false),
+    qualities: list(value.qualities).map((q) => ({ height: num(q.height), fps: num(q.fps) })),
     chapters: list(value.chapters).map((c) => ({ startSec: num(c.startSec), endSec: num(c.endSec), title: str(c.title) })),
     heatmap: list(value.heatmap).map((p) => ({ startSec: num(p.startSec), endSec: num(p.endSec), value: num(p.value) }))
   }

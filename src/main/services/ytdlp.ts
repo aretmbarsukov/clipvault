@@ -135,7 +135,12 @@ export function parseMeta(json: string): VideoMeta {
       .filter((r) => Number.isFinite(r.startSec) && Number.isFinite(r.endSec))
   const formats = Array.isArray(data.formats) ? (data.formats as Record<string, unknown>[]) : []
   // Менша сторона кадру: для вертикального 1080×1920 це 1080.
-  const sides = formats.map((f) => Math.min(Number(f.height) || 0, Number(f.width) || Infinity)).filter((n) => n > 0)
+  const fpsByHeight = new Map<number, number>()
+  for (const f of formats) {
+    const height = Math.min(Number(f.height) || 0, Number(f.width) || Infinity)
+    if (height > 0 && f.vcodec !== 'none') fpsByHeight.set(height, Math.max(fpsByHeight.get(height) ?? 0, Math.round(Number(f.fps) || 0)))
+  }
+  const qualities = [...fpsByHeight].map(([height, fps]) => ({ height, fps })).sort((a, b) => b.height - a.height)
   const largest = formats.reduce<{ width: number; height: number }>((best, f) => {
     const size = { width: Number(f.width) || 0, height: Number(f.height) || 0 }
     return size.width * size.height > best.width * best.height ? size : best
@@ -145,7 +150,8 @@ export function parseMeta(json: string): VideoMeta {
     channel: text('channel') || text('uploader'),
     durationSec: typeof data.duration === 'number' ? data.duration : null,
     thumbnail: text('thumbnail').startsWith('https://') ? text('thumbnail') : null,
-    maxHeight: sides.length ? Math.max(...sides) : null,
+    maxHeight: qualities[0]?.height ?? null,
+    qualities,
     vertical: largest.height > largest.width,
     chapters: ranges('chapters').map(({ startSec, endSec, raw }) => ({ startSec, endSec, title: String(raw.title ?? '') })),
     heatmap: ranges('heatmap').map(({ startSec, endSec, raw }) => ({ startSec, endSec, value: Number(raw.value) || 0 }))

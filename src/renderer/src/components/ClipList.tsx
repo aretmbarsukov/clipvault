@@ -1,13 +1,13 @@
 import { t, type TextKey } from '@shared/i18n'
-import { Combine, Download, FolderSearch, GripVertical, Play, RotateCw, Trash2 } from 'lucide-react'
+import { Clapperboard, Combine, Download, FolderSearch, GripVertical, Play, RotateCw, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { codecLabel, compatibilityIssues, resolutionLabel } from '@shared/media'
+import { availableQuality, codecLabel, compatibilityIssues, resolutionLabel } from '@shared/media'
 import { formatTime } from '@shared/timecodes'
-import type { Clip, MediaInfo, Project, Source } from '@shared/types'
+import { QUALITIES, type Clip, type MediaInfo, type Project, type Source } from '@shared/types'
 import { api } from '../lib/api'
 import { allClips, formatBytes } from '../lib/format'
 import { attempt, openModal, progressKey, useStore } from '../store'
-import { Button, IconButton } from './ui'
+import { Button, IconButton, Menu } from './ui'
 
 const LABELS: Record<Clip['status'], TextKey> = {
   idle: 'Не завантажено',
@@ -63,6 +63,33 @@ function MediaBadges({ media, colorWarning }: { media: MediaInfo; colorWarning: 
   )
 }
 
+/** Качає один кліп в іншій якості, не змінюючи налаштувань проєкту. */
+function QualityMenu({ projectId, source, clip }: { projectId: string; source: Source; clip: Clip }): ReactNode {
+  const known = Boolean(source.meta?.qualities.length)
+  return (
+    <Menu
+      trigger={(toggle, open) => (
+        <IconButton
+          icon={Clapperboard}
+          label={clip.fileName ? t('Перекачати в іншій якості') : t('Скачати в іншій якості')}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={toggle}
+        />
+      )}
+      items={QUALITIES.filter(({ value }) => value !== 'best').map(({ value, label }) => {
+        const available = availableQuality(source.meta, value)
+        return {
+          label: !known ? label : available ? `${label}${available.fps ? `, ${available.fps} fps` : ''}` : `${label}, ${t('немає у цьому відео')}`,
+          icon: Download,
+          disabled: known && !available,
+          onSelect: () => void attempt(() => api.retryClip(projectId, source.id, clip.id, value))
+        }
+      })}
+    />
+  )
+}
+
 function ClipRow({ projectId, source, clip }: { projectId: string; source: Source; clip: Clip }): ReactNode {
   const percent = useStore((s) => s.progress[progressKey(projectId, source.id, clip.id)])
   const running = clip.status === 'downloading' || clip.status === 'converting'
@@ -71,7 +98,7 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
   const preview = (): void => openModal({ type: 'clip', projectId, sourceId: source.id, clipId: clip.id })
   return (
     <li
-      className={`relative px-4 py-2 ${ready ? 'hover:bg-raised transition-colors' : ''}`}
+      className={`relative px-4 py-2 first:rounded-t-xl last:rounded-b-xl ${ready ? 'hover:bg-raised transition-colors' : ''}`}
       draggable={ready}
       onDragStart={(event) => {
         event.preventDefault()
@@ -100,7 +127,10 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
           {running && percent !== undefined && ` (${Math.round(percent)}%)`}
         </span>
         <span className="text-muted w-17 shrink-0 text-right tabular-nums">{clip.fileName && formatBytes(clip.sizeBytes)}</span>
-        <span className="flex w-21 shrink-0 justify-end">
+        <span className="flex w-28 shrink-0 justify-end">
+          {!clip.orphan && source.videoId && (clip.status === 'done' || clip.status === 'idle' || clip.status === 'error') && (
+            <QualityMenu projectId={projectId} source={source} clip={clip} />
+          )}
           {clip.fileName ? (
             <>
               <IconButton icon={Play} label={t('Відкрити відео')} onClick={() => void attempt(() => api.openClip(...args))} />
@@ -197,7 +227,7 @@ export function ClipList({ project }: { project: Project }): ReactNode {
                       {index + 1}. {source.meta?.title ?? (source.url || t('Без посилання'))}
                     </p>
                   )}
-                  <ul className="border-line bg-card divide-line divide-y overflow-hidden rounded-xl border">
+                  <ul className="border-line bg-card divide-line divide-y rounded-xl border">
                     {source.clips.map((clip) => (
                       <ClipRow key={clip.id} projectId={project.id} source={source} clip={clip} />
                     ))}

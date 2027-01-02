@@ -4,10 +4,11 @@ import { dirname, isAbsolute } from 'node:path'
 import { app, clipboard, dialog, shell, type BrowserWindow } from 'electron'
 import { watchUrl } from '@shared/youtube'
 import type { ApiHandlers } from '@shared/ipc'
-import type { DeleteMode, LogLine, ProjectStatus, Settings } from '@shared/types'
+import { QUALITIES, type DeleteMode, type LogLine, type ProjectStatus, type Settings } from '@shared/types'
 import { clipPath } from './folders'
 import { run } from './services/process'
 import type { ClipRef, Projects } from './projects'
+import type { ClipRequest } from './queue'
 import type { DownloadQueue } from './queue'
 import type { Previews } from './previews'
 import { toSettings } from './sanitize'
@@ -65,7 +66,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     throw new Error(t('Файл уже видалено з диска'))
   }
 
-  const start = async (projectId: string, refs: ClipRef[]): Promise<number> => {
+  const start = async (projectId: string, refs: ClipRequest[]): Promise<number> => {
     requireNoTask(projectId)
     await projects.ensureFolder(projectId)
     const count = queue.enqueue(projectId, refs)
@@ -209,8 +210,9 @@ export function createHandlers(deps: Deps): ApiHandlers {
       return start(projectId, refs)
     },
 
-    async retryClip(projectId, sourceId, clipId) {
-      await start(projectId, [{ sourceId, clipId }])
+    async retryClip(projectId, sourceId, clipId, quality) {
+      if (quality !== undefined && !QUALITIES.some((q) => q.value === quality)) throw new Error(t('Некоректний запит'))
+      await start(projectId, [{ sourceId, clipId, quality }])
     },
 
     stopDownloads: (projectId) => queue.stop(text(projectId)),

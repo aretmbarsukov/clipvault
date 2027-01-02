@@ -64,7 +64,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     const sourceId = projects.get(id).sources[0]!.id
     projects.updateOptions(id, { pauseSec: 0, ...options })
     projects.updateSource(id, sourceId, { url: 'https://youtu.be/dQw4w9WgXcQ', timecodes })
-    projects.setMeta(id, sourceId, 'dQw4w9WgXcQ', { title: '', channel: '', durationSec: 40, thumbnail: null, maxHeight: null, vertical: false, chapters: [], heatmap: [] })
+    projects.setMeta(id, sourceId, 'dQw4w9WgXcQ', { title: '', channel: '', durationSec: 40, thumbnail: null, maxHeight: null, vertical: false, qualities: [], chapters: [], heatmap: [] })
     const clips = () => projects.get(id).sources[0]!.clips
     const enqueue = () => queue.enqueue(id, clips().map((c) => ({ sourceId, clipId: c.id })))
     const stages = () => [
@@ -78,7 +78,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
 
   const processes = (): string => {
     try {
-      return execFileSync('pgrep', ['-af', `(ffmpeg|yt-dlp).*${dir}|tmp_result`]).toString()
+      return execFileSync('pgrep', ['-af', `(ffmpeg|yt-dlp).*${dir}`]).toString()
     } catch {
       return ''
     }
@@ -213,6 +213,15 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     t.enqueue()
     expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
     expect(t.clips()[0]!.media).toMatchObject({ codec: 'vp9', bitDepth: 8, audioCodec: null })
+  })
+
+  it('качає один кліп в іншій якості, не змінюючи налаштувань проєкту', async () => {
+    const t = await setup('quality', 'sdr', { options: { quality: '1080' } })
+    t.queue.enqueue(t.id, [{ sourceId: t.sourceId, clipId: t.clips()[0]!.id, quality: '1440' }])
+    expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
+    expect(t.logs.find((l) => l.startsWith('▸ yt-dlp'))).toContain('height<=1440')
+    expect(t.projects.get(t.id).options.quality).toBe('1080')
+    expect(t.clips()[0]!.status).toBe('done')
   })
 
   it('«Без звуку» дає лише відео', async () => {

@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { compatibilityIssues } from '@shared/media'
-import { ENCODER_LABELS, type AppEvent, type Clip, type LogLine, type QueueState, type Settings } from '@shared/types'
+import { ENCODER_LABELS, type AppEvent, type Clip, type DownloadOptions, type LogLine, type Quality, type QueueState, type Settings } from '@shared/types'
 import { watchUrl } from '@shared/youtube'
 import { clipPath, TEMP_DIR } from './folders'
 import { renameWithRetry } from './json-file'
@@ -26,7 +26,10 @@ import {
 import { buildDownloadArgs, downloadSection, explainError, explainFfmpegError, isProgressLine, parseProgress } from './services/ytdlp'
 import { ffmpegCommand, ffprobeCommand, ytDlpCommand } from './tools'
 
-interface Job extends ClipRef {
+/** quality діє лише для цього завантаження й не змінює налаштувань проєкту. */
+export type ClipRequest = ClipRef & { quality?: Quality }
+
+interface Job extends ClipRequest {
   projectId: string
 }
 
@@ -85,7 +88,7 @@ export class DownloadQueue {
     this.deps.emit({ type: 'queue', queue: this.state() })
   }
 
-  enqueue(projectId: string, refs: ClipRef[]): number {
+  enqueue(projectId: string, refs: ClipRequest[]): number {
     const isQueued = (ref: ClipRef): boolean =>
       [...(this.active && !this.active.cancelled ? [this.active.job] : []), ...this.jobs].some(
         (j) => j.projectId === projectId && j.sourceId === ref.sourceId && j.clipId === ref.clipId
@@ -250,14 +253,14 @@ export class DownloadQueue {
   ): Promise<Pick<Clip, 'fileName' | 'sizeBytes' | 'media' | 'colorWarning'>> {
     const { job } = active
     const { project, source, clip } = this.deps.projects.findClip(job.projectId, job)!
-    const { options } = project
+    const options = { ...project.options, ...(job.quality ? { quality: job.quality } : {}) }
     if (!source.videoId) throw new ClipError(t('Посилання на відео некоректне'))
     await this.deps.projects.ensureFolder(project.id)
     await mkdir(tempDir, { recursive: true })
 
     const videoSec = source.meta?.durationSec ?? null
     const section = downloadSection(clip, options.precise, videoSec)
-    const input = await this.download(active, tempDir, section)
+    const input = await this.download(active, tempDir, section, options)
     const probe = await this.probe(active, input)
     this.checkLength(probe.durationMs, section, videoSec)
 
@@ -293,13 +296,18 @@ export class DownloadQueue {
     return { fileName: await this.place(job, result.path), sizeBytes: size, media, colorWarning: result.colorWarning }
   }
 
-  private async download(active: Active, tempDir: string, section: { startMs: number; endMs: number }): Promise<string> {
+  private async download(
+    active: Active,
+    tempDir: string,
+    section: { startMs: number; endMs: number },
+    options: DownloadOptions
+  ): Promise<string> {
     const { job } = active
     const settings = this.deps.settings()
-    const { project, source, clip } = this.deps.projects.findClip(job.projectId, job)!
+    const { source, clip } = this.deps.projects.findClip(job.projectId, job)!
     this.setStage(job, 'downloading')
     const tempName = `tmp_${clip.id}`
-    const args = buildDownloadArgs(watchUrl(source.videoId!), section, project.options, {
+    const args = buildDownloadArgs(watchUrl(source.videoId!), section, options, {
       ffmpegPath: settings.ffmpegPath,
       vertical: source.meta?.vertical ?? false,
       tempName

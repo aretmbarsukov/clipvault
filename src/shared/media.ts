@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import type { MediaInfo } from './types'
+import type { MediaInfo, Quality, VideoMeta } from './types'
 
 const CODECS: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1' }
 
@@ -20,4 +20,24 @@ export function compatibilityIssues(media: MediaInfo): string[] {
     media.hdr ? t('HDR ({0}) замість SDR', media.hdr) : null,
     media.audioCodec === null || media.audioCodec === 'aac' ? null : t('звук {0} замість AAC', media.audioCodec)
   ].filter((issue) => issue !== null)
+}
+
+/** Що реально дасть обрана якість: найбільша сторона в її межах і fps. null, якщо у відео немає нічого вищого за попередню. */
+export function availableQuality(meta: VideoMeta | null, quality: Quality): { height: number; fps: number } | null {
+  if (!meta) return null
+  if (quality === 'best') return meta.qualities[0] ?? null
+  const steps = [0, 1080, 1440, 2160]
+  const limit = Number(quality)
+  const previous = steps[steps.indexOf(limit) - 1]!
+  return meta.qualities.find((q) => q.height <= limit && q.height > previous) ?? null
+}
+
+/** «до 2160p, 60 fps» або перелік, якщо fps у якостей різний. */
+export function qualitySummary(meta: VideoMeta): string | null {
+  if (!meta.maxHeight) return null
+  const main = meta.qualities.filter((q) => q.height >= 720 && q.fps > 0)
+  const top = main[0]
+  if (!top) return t('до {0}p', meta.maxHeight)
+  if (main.every((q) => q.fps === top.fps)) return `${t('до {0}p', meta.maxHeight)}, ${top.fps} fps`
+  return main.map((q) => `${q.height}p ${q.fps} fps`).join(', ')
 }

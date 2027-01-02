@@ -2,6 +2,7 @@ import { t } from '@shared/i18n'
 import { ArrowDownNarrowWide, Ellipsis, Film, Flame, ListVideo, LoaderCircle, MoveHorizontal, Music, RefreshCw, SquarePlay, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { appendLines, chapterLines, sortTimecodes, topMoments } from '@shared/timecode-tools'
+import { qualitySummary } from '@shared/media'
 import { formatTime, parseTimecodes } from '@shared/timecodes'
 import type { Source, VideoMeta } from '@shared/types'
 import { parseYouTubeId } from '@shared/youtube'
@@ -32,7 +33,7 @@ function Preview({ source, loading, error }: { source: Source; loading: boolean;
           <>
             <p className="line-clamp-2 font-medium">{meta.title}</p>
             <p className="text-muted mt-0.5 truncate text-xs tabular-nums">
-              {[meta.channel, meta.durationSec === null ? null : formatTime(meta.durationSec * 1000), meta.maxHeight ? t('до {0}p', meta.maxHeight) : null]
+              {[meta.channel, meta.durationSec === null ? null : formatTime(meta.durationSec * 1000), qualitySummary(meta)]
                 .filter(Boolean)
                 .join(' · ')}
             </p>
@@ -62,7 +63,7 @@ export function SourceCard({
   const [url, setUrl] = useState(source.url)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const lastRequested = useRef<string | null>(source.meta ? source.videoId : null)
+  const lastRequested = useRef<string | null>(source.meta?.qualities.length ? source.videoId : null)
 
   const videoId = parseYouTubeId(url)
   const invalidUrl = url.trim() !== '' && !videoId

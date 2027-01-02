@@ -177,11 +177,10 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
   const missing = clips.length - ready
   const noUrl = segments > 0 && clips.length === 0
 
-  const downloadAll = (): void => {
-    if (!ready) return void startDownloads(project, 'all')
+  const redownloadAll = (): void =>
     openModal({
       type: 'confirm',
-      title: t('Частина кліпів уже на диску'),
+      title: missing ? t('Частина кліпів уже на диску') : t('Перекачати всі кліпи?'),
       body: t('Готово {0} з {1}. Перекачування замінить готові файли новими, з поточними налаштуваннями.', ready, clips.length),
       actions: [
         { label: t('Перекачати все'), kind: 'secondary', run: () => startDownloads(project, 'all') },
@@ -190,7 +189,6 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
           : [])
       ]
     })
-  }
 
   return (
     <div className="border-line shrink-0 border-t px-8 py-3">
@@ -205,6 +203,7 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
             <>
               {segmentsCount(segments)}
               <span className="text-muted">{t(', разом {0}', formatTime(totalMs))}</span>
+              {ready > 0 && !missing && <span className="text-muted">{t('. Усе скачано. Щоб докинути ще, допишіть таймкод')}</span>}
               {noUrl && <span className="text-muted">{t('. Додайте посилання на відео')}</span>}
             </>
           ) : (
@@ -219,8 +218,16 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
             <Button kind="primary" icon={RotateCw} disabled={!clips.length} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>{t('Завантажити знову')}</Button>
           ) : (
             <>
-              <Button disabled={!missing || (!ready && !clips.some((c) => c.error))} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>{t('Докачати пропущені / помилкові')}</Button>
-              <Button kind="primary" icon={Download} disabled={!clips.length} title="Ctrl+Enter" onClick={downloadAll}>{t('Скачати все')}</Button>
+              {ready > 0 && (
+                <Button icon={RotateCw} onClick={redownloadAll}>
+                  {t('Перекачати все')}
+                </Button>
+              )}
+              {(missing > 0 || !ready) && (
+                <Button kind="primary" icon={Download} disabled={!missing} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>
+                  {ready ? t('Докачати {0}', clipsCount(missing)) : t('Скачати все')}
+                </Button>
+              )}
             </>
           )}
         </div>

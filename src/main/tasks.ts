@@ -161,7 +161,7 @@ export class Tasks {
         const target = {
           width: first.width,
           height: first.height,
-          fps: first.fps || 30,
+          fps: Math.max(...probes.map((p) => p.media.fps)) || 30,
           withAudio: probes.every((p) => p.media.audioCodec !== null)
         }
         // Частини мають бути закодовані однаково, тому після відмови GPU починаємо всі спочатку на CPU.

@@ -83,6 +83,8 @@ export interface VideoMeta {
   durationSec: number | null
   thumbnail: string | null
   maxHeight: number | null
+  /** Наявні якості від найвищої та найбільший fps кожної. height це менша сторона кадру. */
+  qualities: { height: number; fps: number }[]
   vertical: boolean
   chapters: VideoChapter[]
   /** Графік «найчастіше переглядають» з YouTube, значення від 0 до 1. */
