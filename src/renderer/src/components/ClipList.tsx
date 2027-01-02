@@ -1,13 +1,14 @@
 import { t, type TextKey } from '@shared/i18n'
 import { Clapperboard, Combine, Download, FolderSearch, GripVertical, Play, RotateCw, Trash2 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { availableQuality, codecLabel, compatibilityIssues, resolutionLabel } from '@shared/media'
+import { codecLabel, compatibilityIssues, resolutionLabel } from '@shared/media'
 import { formatTime } from '@shared/timecodes'
-import { QUALITIES, type Clip, type MediaInfo, type Project, type Source } from '@shared/types'
+import type { Clip, ClipOrigin, MediaInfo, Project, Source } from '@shared/types'
 import { api } from '../lib/api'
 import { allClips, formatBytes } from '../lib/format'
+import { clipsSummary } from '../lib/summary'
 import { attempt, openModal, progressKey, useStore } from '../store'
-import { Button, Checkbox, IconButton, Menu } from './ui'
+import { Button, Checkbox, IconButton } from './ui'
 
 export const STATUS_LABELS: Record<Clip['status'], TextKey> = {
   idle: 'Не завантажено',
@@ -40,53 +41,30 @@ function Badge({ children, title, warn }: { children: ReactNode; title?: string;
 }
 
 /** Властивості файлу за даними ffprobe. Жовтим позначено лише те, на що варто зважити. */
-function MediaBadges({ media, colorWarning }: { media: MediaInfo; colorWarning: boolean }): ReactNode {
+function MediaBadges({ media, origin }: { media: MediaInfo; origin: ClipOrigin | null }): ReactNode {
   const issues = compatibilityIssues(media)
   return (
     <span className="flex flex-wrap gap-1">
       <Badge title={`${media.width}×${media.height}`}>{resolutionLabel(media)}</Badge>
       <Badge title={media.audioCodec ? t('Звук: {0}', media.audioCodec.toUpperCase()) : t('Без звуку')}>{codecLabel(media)}</Badge>
       {media.fps > 0 && <Badge title={t('{0} кадрів за секунду', media.fps)}>{Math.round(media.fps)} fps</Badge>}
-      {colorWarning ? (
-        <Badge warn title={t('Відео було в HDR, а ffmpeg не має фільтра zscale, тому кольори могли змінитися')}>{t('HDR→8-bit (перевір колір)')}</Badge>
+      {origin?.tone === 'plain' ? (
+        <Badge warn title={t('Відео було в HDR, а ffmpeg не має фільтра zscale, тому кольори могли змінитися')}>{t('HDR→8-bit (без zscale, перевір колір)')}</Badge>
       ) : media.hdr ? (
         <Badge warn title={t('Оригінал {0}. Відкривається в DaVinci та VLC, але не в Медіапрогравачі Windows', media.hdr)}>
           HDR {media.bitDepth}-bit
         </Badge>
       ) : (
-        <Badge>SDR</Badge>
+        <Badge title={origin?.hdr ? t('Переведено з HDR у BT.709') : undefined}>{origin?.hdr ? 'HDR→SDR' : 'SDR'}</Badge>
+      )}
+      {origin?.from === 'proxy' && <Badge title={t('Вирізано з легкої копії, без повторного скачування')}>{t('Із 720p проксі')}</Badge>}
+      {origin?.synced === false && (
+        <Badge warn title={t('Початок кліпу не вдалося звірити ні за звуком, ні за кадрами. Перегляньте його перед монтажем')}>{t('Перевір синхрон')}</Badge>
       )}
       {issues.length > 0 && !media.hdr && (
         <Badge warn title={t('Медіапрогравач Windows, CapCut або TikTok можуть не відкрити файл: {0}', issues.join(', '))}>{t('обмежена сумісність')}</Badge>
       )}
     </span>
-  )
-}
-
-/** Качає один кліп в іншій якості, не змінюючи налаштувань проєкту. */
-function QualityMenu({ projectId, source, clip }: { projectId: string; source: Source; clip: Clip }): ReactNode {
-  const known = Boolean(source.meta?.qualities.length)
-  return (
-    <Menu
-      trigger={(toggle, open) => (
-        <IconButton
-          icon={Clapperboard}
-          label={clip.fileName ? t('Перекачати в іншій якості') : t('Скачати в іншій якості')}
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={toggle}
-        />
-      )}
-      items={QUALITIES.filter(({ value }) => value !== 'best').map(({ value, label }) => {
-        const available = availableQuality(source.meta, value)
-        return {
-          label: !known ? label : available ? `${label}${available.fps ? `, ${available.fps} fps` : ''}` : `${label}, ${t('немає у цьому відео')}`,
-          icon: Download,
-          disabled: known && !available,
-          onSelect: () => void attempt(() => api.retryClip(projectId, source.id, clip.id, value))
-        }
-      })}
-    />
   )
 }
 
@@ -129,7 +107,7 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
           <span className="text-muted max-w-full truncate empty:hidden" title={clip.fileName ?? clip.label}>
             {clip.orphan ? <span className="text-faint">{t('{0}немає у списку таймкодів', clip.label ? `${clip.label}, ` : '')}</span> : clip.label}
           </span>
-          {clip.fileName && clip.media && <MediaBadges media={clip.media} colorWarning={clip.colorWarning} />}
+          {clip.fileName && clip.media && <MediaBadges media={clip.media} origin={clip.origin} />}
         </span>
         <span className={`shrink-0 tabular-nums ${STATUS_COLORS[clip.status]}`}>
           {t(STATUS_LABELS[clip.status])}
@@ -138,7 +116,11 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
         <span className="text-muted w-17 shrink-0 text-right tabular-nums">{clip.fileName && formatBytes(clip.sizeBytes)}</span>
         <span className="flex w-28 shrink-0 justify-end">
           {!clip.orphan && source.videoId && (clip.status === 'done' || clip.status === 'idle' || clip.status === 'error') && (
-            <QualityMenu projectId={projectId} source={source} clip={clip} />
+            <IconButton
+              icon={Clapperboard}
+              label={clip.fileName ? t('Перекачати в іншій якості') : t('Скачати в іншій якості')}
+              onClick={() => openModal({ type: 'download', projectId, scope: { kind: 'clip', sourceId: source.id, clipId: clip.id } })}
+            />
           )}
           {clip.fileName ? (
             <>
@@ -196,6 +178,7 @@ export function ClipList({ project }: { project: Project }): ReactNode {
   )
   const listed = project.sources.flatMap((s) => s.clips.filter((c) => !c.orphan).map((c) => ({ sourceId: s.id, clipId: c.id, selected: c.selected })))
   const allSelected = listed.every((c) => c.selected)
+  const summary = clipsSummary(clips)
   return (
     <section aria-label={t('Кліпи')}>
       <div className="mb-2 flex min-h-7 items-center gap-2">
@@ -234,6 +217,7 @@ export function ClipList({ project }: { project: Project }): ReactNode {
           <span className="text-muted text-xs tabular-nums">{t('{0} з {1} на диску', done, clips.length)}</span>
         )}
       </div>
+      {summary && <p className="text-faint mb-2 text-xs tabular-nums select-text">{summary}</p>}
       {clips.length ? (
         <div className="space-y-3">
           {project.sources.map(

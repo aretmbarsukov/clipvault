@@ -1,6 +1,6 @@
 import { t, translate } from '@shared/i18n'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { ENCODER_LABELS, ENCODERS, LANGUAGES, MARK_MODES, PREVIEW_QUALITIES, type CleanupPreview, type DeleteMode, type Environment, type Settings } from '@shared/types'
+import { ENCODER_LABELS, ENCODERS, LANGUAGES, MARK_MODES, PREVIEW_QUALITIES, PROXY_QUALITIES, type CleanupPreview, type DeleteMode, type Environment, type Settings } from '@shared/types'
 import { shiftTimecodes } from '@shared/timecode-tools'
 import { CHANGELOG } from '../changelog'
 import { api } from '../lib/api'
@@ -9,7 +9,9 @@ import { attempt, checkEnvironment, closeModal, editTimecodes, openModal, select
 import { AiMemoryModal, AiMemorySection } from './ai/AiMemory'
 import { EnvironmentList } from './Environment'
 import { ClipModal } from './ClipModal'
+import { DownloadModal } from './DownloadModal'
 import { OptionsForm } from './Options'
+import { ExportQuality } from './Quality'
 import { Button, FolderField, Modal, Select, Toggle } from './ui'
 
 /** Дія всередині модального вікна: блокує повторні натискання та показує помилку на місці. */
@@ -323,17 +325,30 @@ function SettingsModal(): ReactNode {
       </div>
 
       <div className="mt-4">
+        <Select
+          label={t('Якість легкої копії для AI-розбору')}
+          value={draft.proxyQuality}
+          options={PROXY_QUALITIES}
+          hint={t('Із копії 720p кліпи в 720p вирізаються одразу, без повторного скачування.')}
+          onChange={(proxyQuality) => patch({ proxyQuality })}
+        />
+      </div>
+      <div className="mt-4">
         <Toggle
           label={t('Прибирати легку копію після скачування нарізки')}
-          hint={t('Копія 480p для перегляду нарізки видаляється, щойно всі затверджені кліпи на диску.')}
+          hint={t('Копія для перегляду нарізки видаляється, щойно всі затверджені кліпи на диску.')}
           checked={draft.cleanProxy}
           onChange={(cleanProxy) => patch({ cleanProxy })}
         />
       </div>
       <ProxyRow />
+      <ConformRow />
 
       <h3 className="mt-7 mb-3 font-medium">{t('Завантаження у нових проєктах')}</h3>
       <OptionsForm value={draft.defaults} onChange={(value) => patch({ defaults: { ...draft.defaults, ...value } })} />
+
+      <h3 className="mt-7 mb-3 font-medium">{t('Експорт ролика в нових проєктах')}</h3>
+      <ExportQuality value={draft.exportDefaults} onChange={(value) => patch({ exportDefaults: { ...draft.exportDefaults, ...value } })} />
 
       <h3 className="mt-7 mb-2 font-medium">{t('Оновлення')}</h3>
       <UpdateRow />
@@ -350,6 +365,18 @@ function ProxyRow(): ReactNode {
     <div className="mt-4 flex min-h-8 items-center justify-between gap-4">
       <p className="text-muted tabular-nums">{storage?.videos ? t('Легкі копії: відео {0}, {1}', storage.videos, formatBytes(storage.bytes)) : t('Легких копій на диску немає')}</p>
       <Button disabled={!storage?.videos} onClick={() => void attempt(() => api.clearProxies()).then(refresh)}>{t('Очистити копії')}</Button>
+    </div>
+  )
+}
+
+function ConformRow(): ReactNode {
+  const [storage, setStorage] = useState<{ files: number; bytes: number } | null>(null)
+  const refresh = (): Promise<boolean> => attempt(async () => setStorage(await api.conformStorage()))
+  useEffect(() => void refresh(), [])
+  return (
+    <div className="mt-3 flex min-h-8 items-center justify-between gap-4">
+      <p className="text-muted tabular-nums">{storage?.files ? t('Кеш вихідників: {0}, {1}. Завдяки йому повторний рендер нічого не качає.', files(storage.files), formatBytes(storage.bytes)) : t('Кеш вихідників порожній')}</p>
+      <Button disabled={!storage?.files} onClick={() => void attempt(() => api.clearConform()).then(refresh)}>{t('Очистити кеш')}</Button>
     </div>
   )
 }
@@ -482,6 +509,8 @@ export function Modals(): ReactNode {
       return <CleanupModal {...modal} />
     case 'deleteProject':
       return <DeleteProjectModal projectId={modal.projectId} />
+    case 'download':
+      return <DownloadModal projectId={modal.projectId} scope={modal.scope} />
     case 'clip':
       return <ClipModal key={modal.clipId} {...modal} />
     case 'shift':

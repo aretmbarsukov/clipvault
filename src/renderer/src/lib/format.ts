@@ -1,16 +1,7 @@
 import { locale, t, type TextKey } from '@shared/i18n'
 import type { Clip, Project, ProjectStatus } from '@shared/types'
 
-const MB = 1024 ** 2
-const GB = 1024 ** 3
-const number = (value: number, digits: number): string =>
-  value.toLocaleString(locale(), { maximumFractionDigits: digits })
-
-export function formatBytes(bytes: number): string {
-  if (bytes >= GB) return `${number(bytes / GB, bytes >= 100 * GB ? 0 : 2)} GB`
-  if (bytes >= MB) return `${number(bytes / MB, bytes >= 10 * MB ? 0 : 1)} MB`
-  return bytes > 0 ? '< 1 MB' : '0 MB'
-}
+export { formatBytes, formatSeconds } from '@shared/format'
 
 /** Українська й російська мають однакові правила множини. */
 const rules = new Intl.PluralRules('uk')

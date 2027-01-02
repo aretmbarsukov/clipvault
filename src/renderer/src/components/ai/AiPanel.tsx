@@ -13,7 +13,7 @@ import { AiReview } from './AiReview'
 import { AiAccountsPanel, AiWizard, providerName } from './AiSetup'
 
 const STAGES: Record<AnalysisStage, TextKey> = {
-  proxy: 'Завантажуємо легку копію 480p',
+  proxy: 'Завантажуємо легку копію',
   scenes: 'Шукаємо сцени, рух і гучні моменти',
   frames: 'Готуємо кадри',
   vision: 'ШІ дивиться кадри',

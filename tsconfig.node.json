@@ -5,6 +5,6 @@
     "skipLibCheck": true, "composite": true, "noEmit": true, "types": ["node"],
     "paths": { "@shared/*": ["./src/shared/*"] }
   },
-  "include": ["src/renderer/src/lib/format.ts", "src/renderer/src/lib/reel.ts", "src/main", "src/preload", "src/shared", "tests", "*.config.ts", "*.config.mts"],
+  "include": ["src/renderer/src/lib/format.ts", "src/renderer/src/lib/reel.ts", "src/renderer/src/lib/summary.ts", "src/main", "src/preload", "src/shared", "tests", "*.config.ts", "*.config.mts"],
   "exclude": ["tests/player.test.ts"]
 }

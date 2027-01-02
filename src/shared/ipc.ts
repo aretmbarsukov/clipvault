@@ -1,4 +1,7 @@
 import type { AiProvider, AiStatus, Analysis, AnalysisParams, Calibration, Cut, Mark, PhotoMatch } from './ai'
+import type { ExportOptions, EdlSlot } from './edl'
+import type { DownloadForecast, DownloadScope, ForecastOptions, RenderForecast } from './forecast'
+import type { DownloadWish } from './quality'
 import type {
   AppEvent,
   AppSnapshot,
@@ -10,7 +13,6 @@ import type {
   ErrorCode,
   Project,
   ProjectStatus,
-  Quality,
   Settings,
   StreamFailure,
   StreamInfo,
@@ -59,8 +61,10 @@ export interface ClipVaultApi {
   selectClips(projectId: string, clips: { sourceId: string; clipId: string }[], selected: boolean): void
   /** Качає позначені кліпи: лише ті, яких ще немає, або всі. */
   startDownloads(projectId: string, mode: 'missing' | 'all'): number
-  /** Без quality діє якість із налаштувань проєкту. */
-  retryClip(projectId: string, sourceId: string, clipId: string, quality?: Quality): void
+  /** Без wish діють налаштування проєкту. */
+  retryClip(projectId: string, sourceId: string, clipId: string, wish?: Partial<DownloadWish>): void
+  /** Що справді буде скачано: доступні якості, обсяг і вільне місце. Саме відео не качає. */
+  previewDownload(projectId: string, scope: DownloadScope, options?: ForecastOptions): DownloadForecast
   stopDownloads(projectId: string): void
 
   openClip(projectId: string, sourceId: string, clipId: string): void
@@ -70,6 +74,19 @@ export interface ClipVaultApi {
   /** Повертає ім'я збереженого PNG. */
   saveFrame(projectId: string, sourceId: string, clipId: string, timeMs: number): string
   mergeClips(projectId: string): void
+
+  /** Порядок, межі, швидкість кліпів ролика й параметри експорту. */
+  updateMontage(projectId: string, patch: { slots?: EdlSlot[]; export?: Partial<ExportOptions> }): void
+  /** false, якщо вікно вибору закрили. Шлях до музики обирає лише людина. */
+  pickMusic(projectId: string): boolean
+  removeMusic(projectId: string): void
+  previewRender(projectId: string): RenderForecast
+  renderMontage(projectId: string): void
+  openRender(projectId: string, renderId: string): void
+  revealRender(projectId: string, renderId: string): void
+  /** Кеш скачаних шматків оригіналу. */
+  conformStorage(): { files: number; bytes: number }
+  clearConform(): void
   cancelTask(): void
 
   /** key: null означає «візьми з буфера обміну». Збережений ключ назад ніколи не повертається. */
@@ -151,6 +168,7 @@ const channelMap: Record<Channel, true> = {
   selectClips: true,
   startDownloads: true,
   retryClip: true,
+  previewDownload: true,
   stopDownloads: true,
   openClip: true,
   revealClip: true,
@@ -158,6 +176,15 @@ const channelMap: Record<Channel, true> = {
   dragClips: true,
   saveFrame: true,
   mergeClips: true,
+  updateMontage: true,
+  pickMusic: true,
+  removeMusic: true,
+  previewRender: true,
+  renderMontage: true,
+  openRender: true,
+  revealRender: true,
+  conformStorage: true,
+  clearConform: true,
   cancelTask: true,
   connectAi: true,
   disconnectAi: true,

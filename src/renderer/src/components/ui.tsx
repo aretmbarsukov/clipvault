@@ -221,6 +221,44 @@ export function Select<T extends string>({
   )
 }
 
+/** Кілька варіантів, які видно всі одразу. */
+export function Segments<T extends string>({
+  label,
+  value,
+  options,
+  disabled,
+  onChange
+}: {
+  label: string
+  value: T
+  /** faded: вибрати можна, але цього варіанта тут немає. */
+  options: { value: T; label: string; title?: string; faded?: boolean }[]
+  disabled?: boolean
+  onChange: (value: T) => void
+}): ReactNode {
+  return (
+    <div>
+      <span className="text-muted mb-1.5 block text-xs">{label}</span>
+      <div role="radiogroup" aria-label={label} className="bg-bg border-line flex rounded-md border p-0.5">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={option.value === value}
+            title={option.title}
+            disabled={disabled}
+            onClick={() => onChange(option.value)}
+            className={`h-6.5 flex-1 rounded px-2.5 whitespace-nowrap tabular-nums transition-colors disabled:opacity-50 ${option.value === value ? 'bg-hover text-fg' : option.faded ? 'text-line-strong enabled:hover:text-muted' : 'text-muted enabled:hover:text-fg'}`}
+          >
+            {translate(option.label)}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 export function Toggle({
   label,
   hint,

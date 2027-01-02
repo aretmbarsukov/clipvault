@@ -1,22 +1,25 @@
 import { t } from '@shared/i18n'
-import { readFile, stat, statfs } from 'node:fs/promises'
-import { dirname, isAbsolute, join } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, extname, isAbsolute, join } from 'node:path'
 import { app, clipboard, dialog, shell, type BrowserWindow } from 'electron'
 import type { AiProvider } from '@shared/ai'
 import type { ApiHandlers } from '@shared/ipc'
-import { QUALITIES, type DeleteMode, type LogLine, type ProjectStatus, type Settings } from '@shared/types'
+import type { DownloadWish } from '@shared/quality'
+import type { DeleteMode, LogLine, ProjectStatus, Settings } from '@shared/types'
 import type { AiAccounts } from './ai/accounts'
 import type { Analyzer } from './ai/analyzer'
 import { approveCut, releaseProxies } from './ai/approve'
 import type { MemoryStore } from './ai/memory'
 import { AiError, KEY_PAGES, looksLikeKey } from './ai/providers'
+import type { Conform } from './conform/conform'
 import { clipPath } from './folders'
+import { freeBytes, spaceMessage, type Forecaster } from './forecast'
 import { writeFileAtomic } from './json-file'
 import type { ClipRef, Projects } from './projects'
 import type { ClipRequest } from './queue'
 import type { DownloadQueue } from './queue'
 import type { Previews } from './previews'
-import { toAnalysisParams, toCut, toMark, toProvider, toShotIds, toSettings, toStreamRequest } from './sanitize'
+import { toAnalysisParams, toCut, toMark, toProvider, toScope, toSettings, toShotIds, toStreamRequest, toWish } from './sanitize'
 import type { Streams } from './streams'
 import type { Tasks } from './tasks'
 import type { Capabilities } from './services/capabilities'
@@ -30,6 +33,8 @@ interface Deps {
   capabilities: Capabilities
   updater: Updater
   tasks: Tasks
+  conform: Conform
+  forecaster: Forecaster
   previews: Previews
   videos: Videos
   streams: Streams
@@ -56,7 +61,7 @@ const mode = (value: unknown): DeleteMode => (value === 'permanent' ? 'permanent
 const statuses: ProjectStatus[] = ['active', 'done', 'cleaned']
 
 export function createHandlers(deps: Deps): ApiHandlers {
-  const { projects, queue, settings, tasks, previews, videos, streams, accounts, analyzer, memory } = deps
+  const { projects, queue, settings, tasks, conform, forecaster, previews, videos, streams, accounts, analyzer, memory } = deps
   const metaRequests = new Map<string, AbortController>()
 
   const requireNoTask = (projectId: string): void => {
@@ -88,8 +93,23 @@ export function createHandlers(deps: Deps): ApiHandlers {
     throw new Error(t('Файл уже видалено з диска'))
   }
 
+  const renderFile = async (projectId: string, renderId: string): Promise<string> => {
+    const project = projects.get(text(projectId))
+    const path = clipPath(project, project.renders.find((r) => r.id === renderId)?.fileName ?? '')
+    if (await stat(path).catch(() => null)) return path
+    await projects.rescan(projectId)
+    throw new Error(t('Файл уже видалено з диска'))
+  }
+
+  /** Краще відмовити одразу, ніж обірвати сорокахвилинне завантаження на повному диску. */
+  const requireSpace = async (...[projectId, scope, wish]: [string, Parameters<Forecaster['download']>[1], Partial<DownloadWish>?]): Promise<void> => {
+    const forecast = await forecaster.download(projectId, scope, { wish, offline: true })
+    if (!forecast.enough) throw new Error(spaceMessage(forecast, forecast.fits))
+  }
+
   const start = async (projectId: string, refs: ClipRequest[]): Promise<number> => {
     requireNoTask(projectId)
+    await requireSpace(projectId, { kind: 'refs', refs }, refs[0]?.wish)
     await projects.ensureFolder(projectId)
     const count = queue.enqueue(projectId, refs)
     // «Очищено» або «Готово» більше не відповідає дійсності, щойно файли качаються знову.
@@ -106,14 +126,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
   return {
     getSnapshot: () => ({ task: tasks.state(), update: deps.updater.state(), settings: settings.get(), projects: projects.all(), queue: queue.state(), ai: accounts.status(), analysisRuns: analyzer.runs(), memory: memory.state(), notice: deps.takeNotice() }),
 
-    async getDiskInfo() {
-      // Кореневої папки може ще не бути: піднімаємося до найближчої наявної.
-      for (let path = settings.get().rootDir; ; path = dirname(path)) {
-        const info = await statfs(path).catch(() => null)
-        if (info) return { freeBytes: info.bavail * info.bsize }
-        if (dirname(path) === path) return { freeBytes: null }
-      }
-    },
+    getDiskInfo: async () => ({ freeBytes: await freeBytes(settings.get().rootDir) }),
 
     checkForUpdates: () => deps.updater.check(),
 
@@ -165,7 +178,9 @@ export function createHandlers(deps: Deps): ApiHandlers {
 
     async deleteProject(id, deleteMode) {
       await Promise.all([queue.stop(id), tasks.cancel(id)])
+      const videos = projects.videosOnlyIn([id])
       await projects.remove(id, mode(deleteMode))
+      await conform.drop(videos)
     },
 
     rescanProject: (id) => projects.rescan(id),
@@ -221,6 +236,37 @@ export function createHandlers(deps: Deps): ApiHandlers {
       await tasks.mergeClips(projectId)
     },
 
+    updateMontage: (projectId, patch) => projects.updateMontage(projectId, patch),
+    async pickMusic(projectId) {
+      const path = await showDialog({ title: t('Оберіть музику'), properties: ['openFile'], filters: [{ name: t('Музика'), extensions: ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'] }] })
+      if (path) projects.setMusic(projectId, { path, name: basename(path, extname(path)) })
+      return path !== null
+    },
+    removeMusic: (projectId) => projects.setMusic(projectId, null),
+    async previewRender(projectId) {
+      await projects.rescan(projectId)
+      return forecaster.render(projectId)
+    },
+    async renderMontage(projectId) {
+      if (queue.isBusy(projectId)) throw new Error(t('Дочекайтеся, доки кліпи завантажаться'))
+      await projects.rescan(projectId)
+      const forecast = await forecaster.render(projectId)
+      if (!forecast.enough) throw new Error(spaceMessage(forecast, null))
+      await tasks.renderMontage(projectId)
+    },
+    async openRender(projectId, renderId) {
+      const problem = await shell.openPath(await renderFile(projectId, renderId))
+      if (problem) throw new Error(problem)
+    },
+    async revealRender(projectId, renderId) {
+      shell.showItemInFolder(await renderFile(projectId, renderId))
+    },
+    conformStorage: () => conform.storage(),
+    async clearConform() {
+      if (queue.state().activeProjectId || tasks.state()) throw new Error(t('Дочекайтеся завершення завантажень або зупиніть їх'))
+      await conform.clear()
+    },
+
     async dragClips(projectId, clips) {
       const files = await Promise.all(clips.map((ref) => clipFile(projectId, ref)))
       if (!files[0]) return
@@ -241,9 +287,12 @@ export function createHandlers(deps: Deps): ApiHandlers {
       return start(projectId, refs)
     },
 
-    async retryClip(projectId, sourceId, clipId, quality) {
-      if (quality !== undefined && !QUALITIES.some((q) => q.value === quality)) throw new Error(t('Некоректний запит'))
-      await start(projectId, [{ sourceId, clipId, quality }])
+    async retryClip(projectId, sourceId, clipId, wish) {
+      await start(projectId, [{ sourceId, clipId, wish: toWish(wish) }])
+    },
+    async previewDownload(projectId, scope, options) {
+      await projects.rescan(projectId)
+      return forecaster.download(projectId, toScope(scope), { wish: toWish(options?.wish), fresh: options?.fresh === true })
     },
 
     stopDownloads: (projectId) => queue.stop(text(projectId)),
@@ -314,6 +363,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     undoEdit: (videoId) => analyzer.undo(text(videoId)),
     async approveCut(projectId, sourceId) {
       requireNoTask(projectId)
+      await requireSpace(projectId, { kind: 'cut', sourceId })
       const refs = await approveCut(projects, analyzer, projectId, sourceId)
       if (refs.length) return start(projectId, refs)
       if (settings.get().cleanProxy) await releaseProxies(projects.get(projectId), analyzer)
@@ -347,6 +397,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     async cleanup(ids, deleteMode) {
       ids.forEach(requireIdle)
       await projects.cleanup(ids, mode(deleteMode))
+      await conform.drop(projects.videosOnlyIn(ids))
     }
   }
 }

@@ -99,6 +99,12 @@ export class Analyzer {
     return file ? join(this.folder(videoId), file) : null
   }
 
+  /** Копія на диску, навіть якщо сам розбір ще не відкривали. */
+  async proxyFile(videoId: string): Promise<string | null> {
+    const proxy = await this.findProxy(videoId)
+    return proxy && join(this.folder(videoId), proxy.file)
+  }
+
   private async findProxy(videoId: string): Promise<{ file: string; bytes: number } | null> {
     const names = await readdir(this.folder(videoId)).catch(() => [])
     const file = names.find((name) => name.startsWith(`ai_proxy_${videoId}.`) && !name.endsWith('.part'))
@@ -458,7 +464,7 @@ export class Analyzer {
     const name = `ai_proxy_${videoId}`
     let stream = 0
     let last = 0
-    const args = buildProxyArgs(watchUrl(videoId), cookies, this.deps.settings().ffmpegPath, name)
+    const args = buildProxyArgs(watchUrl(videoId), cookies, this.deps.settings().ffmpegPath, name, this.deps.settings().proxyQuality)
     this.info(`yt-dlp ${args.join(' ')}`)
     await this.exec(active, 'yt-dlp', args, {
       onLine: (line) => {

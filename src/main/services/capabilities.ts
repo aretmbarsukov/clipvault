@@ -32,6 +32,16 @@ export class Capabilities {
     return 'cpu'
   }
 
+  /** -fps_mode з'явився у ffmpeg 5.1, а -vsync звідти вже прибирають. */
+  async cfrFlag(command: string, run: FfmpegRunner): Promise<boolean> {
+    const key = `${command}|fps_mode`
+    const known = this.filters.get(key)
+    if (known !== undefined) return known
+    const ok = (await run(['-hide_banner', '-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=0.1', '-fps_mode', 'cfr', '-f', 'null', '-'])).code === 0
+    this.filters.set(key, ok)
+    return ok
+  }
+
   async toneMapping(command: string, run: FfmpegRunner): Promise<boolean> {
     const known = this.filters.get(command)
     if (known !== undefined) return known

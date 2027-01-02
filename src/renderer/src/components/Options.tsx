@@ -1,13 +1,16 @@
 import { t, translate } from '@shared/i18n'
 import type { ReactNode } from 'react'
-import { COOKIES, FRAMES, QUALITIES, type DownloadOptions } from '@shared/types'
+import { COLOR_MODES, QUALITIES } from '@shared/quality'
+import { COOKIES, FRAMES, type DownloadOptions } from '@shared/types'
+import { DownloadQuality } from './Quality'
 import { Select, Toggle } from './ui'
 
 export function describeOptions(options: DownloadOptions): string {
   return [
     translate(QUALITIES.find((q) => q.value === options.quality)?.label ?? ''),
     options.frame === 'original' ? null : '9:16',
-    options.preferSdr ? 'SDR' : options.keepHdr ? t('оригінал HDR') : null,
+    options.fpsCap === 'auto' ? null : t('до {0} fps', options.fpsCap),
+    translate(COLOR_MODES.find((c) => c.value === options.color)!.label),
     options.precise ? t('точна порізка') : t('порізка по ключових кадрах'),
     options.h264 ? 'H.264 8-bit' : null,
     options.noAudio ? t('без звуку') : null,
@@ -30,8 +33,8 @@ export function OptionsForm({
 }): ReactNode {
   return (
     <div className="space-y-5">
+      <DownloadQuality value={value} disabled={disabled} onChange={onChange} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-4">
-        <Select label={t('Якість')} value={value.quality} options={QUALITIES} disabled={disabled} onChange={(quality) => onChange({ quality })} />
         <Select label={t('Формат кадру')} value={value.frame} options={FRAMES} disabled={disabled} onChange={(frame) => onChange({ frame })} />
         <Select label={t('Cookies з браузера')} value={value.cookies} options={COOKIES} disabled={disabled} onChange={(cookies) => onChange({ cookies })} />
         <label className="block">
@@ -51,22 +54,6 @@ export function OptionsForm({
         <p className="text-muted text-xs">{t('На Windows Chrome та Edge часто не дають прочитати cookies. Якщо з’явиться помилка, увійдіть у YouTube через Firefox і оберіть його.')}</p>
       )}
       <div className="grid grid-cols-2 gap-x-6 gap-y-4">
-        <Toggle
-          label={t('Пріоритет SDR')}
-          hint={t('Рекомендовано для Windows, CapCut і TikTok. Якщо SDR-версії немає, HDR буде переведено в SDR.')}
-          checked={value.preferSdr}
-          disabled={disabled}
-          onChange={(preferSdr) => onChange({ preferSdr })}
-        />
-        {!value.preferSdr && (
-          <Toggle
-            label={t('Залишити оригінал HDR (для DaVinci)')}
-            hint={t('HDR-кліпи не перекодовуються, тому ріжуться по ключових кадрах. Медіапрогравач Windows їх може не відкрити.')}
-            checked={value.keepHdr}
-            disabled={disabled}
-            onChange={(keepHdr) => onChange({ keepHdr })}
-          />
-        )}
         <Toggle
           label={t('Точна порізка по секундах')}
           hint={t('Ріже з точністю до кадру й перекодовує. Без цього швидше, але початок може зсунутися на кілька секунд.')}

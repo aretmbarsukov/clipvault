@@ -1,14 +1,13 @@
 import { t } from './i18n'
-import type { MediaInfo, Quality, VideoMeta } from './types'
+import { tierOf } from './quality'
+import type { MediaInfo, VideoMeta } from './types'
 
 const CODECS: Record<string, string> = { h264: 'H.264', hevc: 'HEVC', vp9: 'VP9', av1: 'AV1' }
 
 export const codecLabel = (media: MediaInfo): string => `${CODECS[media.codec] ?? media.codec.toUpperCase()} ${media.bitDepth}-bit`
 
-/** Кінематографічні 3840×1600 теж 4K, тому враховуємо обидві сторони кадру. */
-export function resolutionLabel({ width, height }: MediaInfo): string {
-  const long = Math.max(width, height)
-  const lines = Math.max(Math.min(width, height), Math.round((long * 9) / 16))
+export function resolutionLabel(media: MediaInfo): string {
+  const lines = tierOf(media)
   return lines >= 2160 ? '4K' : lines >= 1440 ? '2K' : `${lines}p`
 }
 
@@ -22,22 +21,13 @@ export function compatibilityIssues(media: MediaInfo): string[] {
   ].filter((issue) => issue !== null)
 }
 
-/** Що реально дасть обрана якість: найбільша сторона в її межах і fps. null, якщо у відео немає нічого вищого за попередню. */
-export function availableQuality(meta: VideoMeta | null, quality: Quality): { height: number; fps: number } | null {
-  if (!meta) return null
-  if (quality === 'best') return meta.qualities[0] ?? null
-  const steps = [0, 1080, 1440, 2160]
-  const limit = Number(quality)
-  const previous = steps[steps.indexOf(limit) - 1]!
-  return meta.qualities.find((q) => q.height <= limit && q.height > previous) ?? null
-}
-
 /** «до 2160p, 60 fps» або перелік, якщо fps у якостей різний. */
-export function qualitySummary(meta: VideoMeta): string | null {
-  if (!meta.maxHeight) return null
-  const main = meta.qualities.filter((q) => q.height >= 720 && q.fps > 0)
-  const top = main[0]
-  if (!top) return t('до {0}p', meta.maxHeight)
-  if (main.every((q) => q.fps === top.fps)) return `${t('до {0}p', meta.maxHeight)}, ${top.fps} fps`
-  return main.map((q) => `${q.height}p ${q.fps} fps`).join(', ')
+export function qualitySummary({ streams }: Pick<VideoMeta, 'streams'>): string | null {
+  const tiers = [...new Set(streams.map(tierOf))].sort((a, b) => b - a)
+  const main = tiers.filter((tier) => tier >= 720).map((tier) => ({ tier, fps: Math.max(...streams.filter((s) => tierOf(s) === tier).map((s) => s.fps)) }))
+  if (!tiers.length) return null
+  const top = t('до {0}p', tiers[0]!)
+  if (!main.length || !main[0]!.fps) return top
+  if (main.every(({ fps }) => fps === main[0]!.fps)) return `${top}, ${main[0]!.fps} fps`
+  return main.map(({ tier, fps }) => `${tier}p ${fps} fps`).join(', ')
 }

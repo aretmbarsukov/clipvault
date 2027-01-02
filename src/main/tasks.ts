@@ -4,6 +4,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { watchUrl } from '@shared/youtube'
+import type { Conform, Exec } from './conform/conform'
+import { renderMontage } from './render/render'
 import type { AppEvent, EncoderId, LogLine, Project, Settings, TaskState } from '@shared/types'
 import { clipPath, TEMP_DIR } from './folders'
 import { renameWithRetry } from './json-file'
@@ -23,11 +25,12 @@ import {
 } from './services/ffmpeg'
 import { Job, JobCancelled } from './services/job'
 import { buildAudioArgs, explainError, explainFfmpegError, isProgressLine, parseProgress } from './services/ytdlp'
-import { ffmpegCommand, ffprobeCommand, ytDlpCommand } from './tools'
+import { ffmpegCommand, ffprobeCommand, toolCommands, ytDlpCommand } from './tools'
 
 interface Deps {
   projects: Projects
   capabilities: Capabilities
+  conform: Conform
   settings: () => Settings
   emit: (event: AppEvent) => void
   log: (line: LogLine) => void
@@ -54,9 +57,9 @@ export class Tasks {
     await active.done.catch(() => {})
   }
 
-  private progress(percent: number): void {
+  private progress(percent: number, step?: string): void {
     if (!this.active) return
-    this.active.state = { ...this.active.state, percent: Math.min(99, percent) }
+    this.active.state = { ...this.active.state, percent: Math.min(99, percent), ...(step ? { step } : {}) }
     this.deps.emit({ type: 'task', task: this.active.state })
   }
 
@@ -134,7 +137,7 @@ export class Tasks {
     const project = this.deps.projects.get(projectId)
     const clips = project.sources.flatMap((s) => s.clips.filter((c) => c.fileName && !c.orphan))
     if (clips.length < 2) throw new Error(t('Для склейки потрібно хоча б два готові кліпи'))
-    if (clips.some((c) => c.media?.hdr)) throw new Error(t('Кліпи в HDR не склеюються. Перекачайте їх з увімкненим «Пріоритет SDR»'))
+    if (clips.some((c) => c.media?.hdr)) throw new Error(t('Кліпи в HDR не склеюються. Перекачайте їх з кольором «Сумісний SDR»'))
     const paths = clips.map((c) => clipPath(project, c.fileName!))
 
     await this.start(projectId, t('Склейка кліпів'), async (job, temp) => {
@@ -193,6 +196,21 @@ export class Tasks {
       const output = join(temp, 'merged.mp4')
       await this.ffmpeg(job, buildConcatArgs(list, output), null)
       return this.save(project, output, t('{0} - разом', safeName(project.name, 80, t('Проєкт'))), '.mp4')
+    })
+  }
+
+  /** Фінальний ролик із монтажного листа. Оригінали беруться з диска, якщо вони там є. */
+  async renderMontage(projectId: string): Promise<void> {
+    const project = this.deps.projects.get(projectId)
+    await this.start(projectId, t('Рендер ролика'), async (job, temp) => {
+      const commands = toolCommands(this.deps.settings())
+      const exec: Exec = (tool, args, options = {}) => job.exec(commands[tool], args, options)
+      const { path, result } = await renderMontage(this.deps, project, { exec, signal: job.signal, temp, onProgress: (share, step) => this.progress(share * 100, step) })
+      const { media } = result
+      const base = `${safeName(project.name, 80, t('Проєкт'))} ${Math.min(media.width, media.height)}p${Math.round(media.fps)}`
+      const fileName = await this.save(project, path, base, '.mp4')
+      this.deps.projects.addRender(projectId, { ...result, id: randomUUID(), createdAt: new Date().toISOString(), fileName })
+      return fileName
     })
   }
 

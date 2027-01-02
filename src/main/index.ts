@@ -4,13 +4,16 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notificati
 import { CHANNEL_PREFIX, CHANNELS, EVENT_CHANNEL, type Result } from '@shared/ipc'
 import { DEFAULT_OPTIONS, type AppEvent, type LogLine, type Settings } from '@shared/types'
 import { carFolderFor } from '@shared/ai-filter'
+import { DEFAULT_EXPORT } from '@shared/edl'
 import { AiAccounts } from './ai/accounts'
 import { Analyzer } from './ai/analyzer'
 import { releaseProxies } from './ai/approve'
 import { AiClient } from './ai/client'
 import { MemoryStore } from './ai/memory'
 import type { Http } from './ai/providers'
+import { cacheDir, Conform, type Exec } from './conform/conform'
 import { AppError } from './errors'
+import { Forecaster, freeBytes } from './forecast'
 import { clipPath, removeTemp } from './folders'
 import { createHandlers } from './handlers'
 import { JsonFile } from './json-file'
@@ -25,6 +28,8 @@ import { Tasks } from './tasks'
 import { Updater } from './updater'
 import { Videos } from './videos'
 import { Capabilities } from './services/capabilities'
+import { Job } from './services/job'
+import { toolCommands } from './tools'
 
 let window: BrowserWindow | null = null
 let shutdown: (() => Promise<void>) | null = null
@@ -126,7 +131,9 @@ async function start(): Promise<void> {
     markMode: 'player',
     previewQuality: '720',
     cleanProxy: true,
-    defaults: DEFAULT_OPTIONS
+    proxyQuality: '720',
+    defaults: DEFAULT_OPTIONS,
+    exportDefaults: DEFAULT_EXPORT
   })
   setLanguage(settings.language)
   let notice =
@@ -152,9 +159,38 @@ async function start(): Promise<void> {
   const analyzer: Analyzer = new Analyzer({ dir: join(dataDir, 'ai'), settings: () => settings, client, credentials: (role) => accounts.credentials(role), memory, thumb, emit, log })
   void analyzer.prune()
 
+  const videos = new Videos({ settings: () => settings, log })
+  const conform = new Conform({
+    dir: () => cacheDir(settings.rootDir),
+    settings: () => settings,
+    log,
+    async refresh(videoId, cookies, signal) {
+      const meta = await videos.get(videoId, cookies, { signal, newerThan: Date.now() }).then((video) => video.meta, () => null)
+      if (meta) for (const project of projects.all()) for (const source of project.sources) if (source.videoId === videoId) projects.setMeta(project.id, source.id, videoId, meta)
+      return meta
+    },
+    proxy: (videoId) => analyzer.proxyFile(videoId)
+  })
+  void conform.prune().catch(() => {})
+  const exec: Exec = (tool, args, options) => new Job().exec(toolCommands(settings)[tool], args, options)
+  const forecaster = new Forecaster({
+    projects,
+    conform,
+    freeBytes,
+    exec,
+    // Без ffmpeg скачування однаково не почнеться, а його відсутність пояснюють налаштування.
+    toneMapping: () => capabilities.toneMapping(toolCommands(settings).ffmpeg, (args) => exec('ffmpeg', args, { captureStdout: true, stallMs: 20_000 })).catch(() => true),
+    fetchMeta: async (videoId, cookies, fresh) => (await videos.get(videoId, cookies, { signal: new AbortController().signal, newerThan: fresh ? Date.now() : 0 })).meta,
+    analysis: async (videoId) => {
+      await analyzer.flush()
+      return analyzer.load(videoId)
+    }
+  })
+
   const queue = new DownloadQueue({
     projects,
     capabilities,
+    conform,
     settings: () => settings,
     emit,
     log,
@@ -171,10 +207,9 @@ async function start(): Promise<void> {
       if (window && !window.isFocused() && Notification.isSupported()) new Notification({ title: 'ClipVault', body: message }).show()
     }
   })
-  const tasks = new Tasks({ projects, capabilities, settings: () => settings, emit, log })
+  const tasks = new Tasks({ projects, capabilities, conform, settings: () => settings, emit, log })
   const previews = new Previews({ dir: join(dataDir, 'previews'), settings: () => settings, emit, log })
   void previews.prune()
-  const videos = new Videos({ settings: () => settings, log })
   const proxy = new StreamProxy({
     log: (text) => log({ text: `[${t('плеєр')}] ${text}`, transient: false }),
     async systemProxy(url) {
@@ -201,6 +236,8 @@ async function start(): Promise<void> {
   const handlers = createHandlers({
     updater,
     tasks,
+    conform,
+    forecaster,
     previews,
     videos,
     streams,

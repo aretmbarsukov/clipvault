@@ -4,11 +4,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Analysis } from '@shared/ai'
 import { cutItems, cutSummary } from '@shared/cut'
 import { formatTime, parseTimecodes } from '@shared/timecodes'
-import { QUALITIES, type DownloadOptions, type Project, type ProjectStatus, type Quality } from '@shared/types'
+import { COLOR_MODES, FPS_CAPS, QUALITIES, type ColorMode, type FpsCap, type Quality } from '@shared/quality'
+import type { DownloadOptions, Project, ProjectStatus } from '@shared/types'
 import { api } from '../lib/api'
 import { allClips, clipsCount, files, formatBytes, formatDate, formatDateTime, STATUS } from '../lib/format'
-import { approveCut, attempt, openModal, selectProject, startDownloads, useStore } from '../store'
+import { attempt, openModal, selectProject, startDownloads, useStore } from '../store'
 import { ClipList } from './ClipList'
+import { useDownloadForecast } from './DownloadModal'
+import { MontageSection } from './Montage'
 import { describeOptions, OptionsForm } from './Options'
 import { SourceCard } from './SourceCard'
 import { Button, IconButton, Menu } from './ui'
@@ -173,9 +176,10 @@ const COMPACT = 'field h-7 w-auto cursor-pointer py-0 pr-1.5 pl-2 text-xs disabl
 function QuickOptions({ project, disabled, folders = false }: { project: Project; disabled: boolean; folders?: boolean }): ReactNode {
   const { options } = project
   const change = (patch: Partial<DownloadOptions>): void => void attempt(() => api.updateOptions(project.id, patch))
-  const ranges = [
-    { label: 'SDR', active: options.preferSdr, hint: t('Для Windows, CapCut і TikTok'), patch: { preferSdr: true } },
-    { label: t('HDR (оригінал)'), active: !options.preferSdr, hint: t('Для монтажу в DaVinci, якщо у відео є HDR'), patch: { preferSdr: false, keepHdr: true } }
+  const selects: { label: string; value: string; options: { value: string; label: string }[]; patch: (value: string) => Partial<DownloadOptions> }[] = [
+    { label: t('Якість скачування'), value: options.quality, options: QUALITIES, patch: (value) => ({ quality: value as Quality }) },
+    { label: t('FPS джерела'), value: options.fpsCap, options: FPS_CAPS, patch: (value) => ({ fpsCap: value as FpsCap }) },
+    { label: t('Кольори'), value: options.color, options: COLOR_MODES, patch: (value) => ({ color: value as ColorMode }) }
   ]
   const toggles = [
     { label: t('Без звуку'), active: options.noAudio, patch: { noAudio: !options.noAudio } },
@@ -186,28 +190,24 @@ function QuickOptions({ project, disabled, folders = false }: { project: Project
     `h-6 rounded px-2 text-xs transition-colors disabled:opacity-50 ${active ? 'bg-hover text-fg' : 'text-muted enabled:hover:text-fg'}`
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <select
-        value={options.quality}
-        disabled={disabled}
-        aria-label={t('Якість завантаження')}
-        title={t('Якість завантаження')}
-        className={COMPACT}
-        onChange={(event) => {
-          change({ quality: event.target.value as Quality })
-          event.target.blur()
-        }}
-      >
-        {QUALITIES.map(({ value, label }) => (
-          <option key={value} value={value} className="bg-raised">{translate(label)}</option>
-        ))}
-      </select>
-      <div role="group" aria-label={t('Кольори')} className="border-line flex rounded-md border p-px">
-        {ranges.map(({ label, active, hint, patch }) => (
-          <button key={label} type="button" title={hint} aria-pressed={active} disabled={disabled} onClick={() => change(patch)} className={button(active)}>
-            {label}
-          </button>
-        ))}
-      </div>
+      {selects.map(({ label, value, options: list, patch }) => (
+        <select
+          key={label}
+          value={value}
+          disabled={disabled}
+          aria-label={label}
+          title={label}
+          className={COMPACT}
+          onChange={(event) => {
+            change(patch(event.target.value))
+            event.target.blur()
+          }}
+        >
+          {list.map((option) => (
+            <option key={option.value} value={option.value} className="bg-raised">{translate(option.label)}</option>
+          ))}
+        </select>
+      ))}
       {toggles.map(({ label, active, patch }) => (
         <button key={label} type="button" aria-pressed={active} disabled={disabled} onClick={() => change(patch)} className={`border-line flex items-center gap-1.5 border ${button(active)} h-7`}>
           <span className={`size-1.5 rounded-full ${active ? 'bg-ok' : 'bg-line-strong'}`} aria-hidden />
@@ -229,23 +229,25 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
   const ready = clips.filter((c) => c.fileName).length
   const missing = clips.length - ready
 
-  const redownload = (): void =>
-    openModal({
-      type: 'confirm',
-      title: missing ? t('Частина кліпів уже на диску') : t('Перекачати обрані кліпи?'),
-      body: t('Готово {0} з {1}. Перекачування замінить готові файли новими, з поточними налаштуваннями.', ready, clips.length),
-      actions: [
-        { label: t('Перекачати {0}', clipsCount(clips.length)), kind: 'secondary', run: () => startDownloads(project, 'all') },
-        ...(missing
-          ? [{ label: t('Скачати лише нові ({0})', missing), kind: 'primary' as const, run: () => startDownloads(project, 'missing') }]
-          : [])
-      ]
-    })
+  // Прогноз рахуємо, лише коли якості вже відомі: за ними ходить картка відео.
+  const known = project.sources.every((s) => !s.videoId || s.meta?.streams.length)
+  const { data: forecast } = useDownloadForecast(project, missing && known && !remaining ? { kind: 'missing' } : null)
+  const warnings = [...new Set(forecast?.sources.flatMap((s) => [...s.warnings, ...(s.error ? [s.error] : [])]) ?? [])]
+  const details = (kind: 'missing' | 'all'): void => openModal({ type: 'download', projectId: project.id, scope: { kind } })
 
   return (
     <div className="border-line shrink-0 border-t px-8 py-2.5">
       <div className="mx-auto max-w-230 space-y-2">
         <QuickOptions project={project} disabled={remaining > 0} />
+        {forecast && forecast.clips > 0 && (
+          <button type="button" title={t('Доступні якості, обсяг і місце на диску')} onClick={() => details('missing')} className="group flex w-full items-baseline gap-2 text-left text-xs tabular-nums">
+            <span className="text-muted group-hover:text-fg shrink-0 transition-colors">
+              {forecast.downloadBytes > 0 ? t('Скачати близько {0}', formatBytes(forecast.downloadBytes)) : t('Усе потрібне вже на диску')}
+              {forecast.freeBytes !== null && t(', вільно {0}', formatBytes(forecast.freeBytes))}
+            </span>
+            {!forecast.enough ? <span className="text-bad truncate">{t('Замало місця на диску')}</span> : warnings.length > 0 && <span className="text-warn truncate">{warnings.join('. ')}</span>}
+          </button>
+        )}
         <div className="flex items-center justify-between gap-4">
           <p className="min-w-0 tabular-nums" aria-live="polite">
             {remaining > 0 ? (
@@ -270,7 +272,7 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
               <Button icon={Square} onClick={() => void attempt(() => api.stopDownloads(project.id))}>{t('Зупинити')}</Button>
             ) : (
               <>
-                {ready > 0 && <Button icon={RotateCw} onClick={redownload}>{t('Перекачати обрані')}</Button>}
+                {ready > 0 && <Button icon={RotateCw} onClick={() => details('all')}>{t('Перекачати або змінити якість')}</Button>}
                 {(missing > 0 || !ready) && (
                   <Button kind="primary" icon={Download} disabled={!missing} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>
                     {t('Скачати обрані ({0})', missing)}
@@ -297,7 +299,7 @@ function ApprovalBar({ project, sourceId, analysis }: { project: Project; source
             {t('Залишено кліпів: {0}', count)}
             <span className="text-muted">{' · '}{t('Загальна довжина: {0}', formatTime(Math.round(totalMs / 1000) * 1000))}{' · '}{t('Машин: {0}', cars)}</span>
           </p>
-          <Button kind="primary" icon={Download} disabled={!count} title="Ctrl+Enter" onClick={() => void approveCut(project.id, sourceId)}>{t('Затвердити й скачати ({0})', count)}</Button>
+          <Button kind="primary" icon={Download} disabled={!count} title="Ctrl+Enter" onClick={() => openModal({ type: 'download', projectId: project.id, scope: { kind: 'cut', sourceId } })}>{t('Затвердити й скачати ({0})', count)}</Button>
         </div>
       </div>
     </div>
@@ -312,6 +314,7 @@ function TaskBar({ projectId }: { projectId: string }): ReactNode {
       <div className="mx-auto flex max-w-230 items-center justify-between">
         <p className="tabular-nums" aria-live="polite">
           {task.label}
+          {task.step && <span className="text-muted">{` · ${task.step}`}</span>}
           {task.percent === null ? '…' : ` (${Math.round(task.percent)}%)`}
         </p>
         <Button kind="ghost" className="h-7" onClick={() => void attempt(() => api.cancelTask())}>{t('Скасувати')}</Button>
@@ -347,6 +350,7 @@ export function ProjectView({ project }: { project: Project }): ReactNode {
           <div ref={clips} className="scroll-mt-4 pt-3 pb-4">
             <ClipList project={project} />
           </div>
+          <MontageSection project={project} busy={busy} />
         </div>
       </div>
       <TaskBar projectId={project.id} />

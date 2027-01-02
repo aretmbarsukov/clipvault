@@ -5,7 +5,7 @@ import { ProjectView } from './components/ProjectView'
 import { Sidebar } from './components/Sidebar'
 import { Toasts } from './components/Toasts'
 import { Welcome } from './components/Welcome'
-import { addLinks, approveCut, openModal, startDownloads, useStore } from './store'
+import { addLinks, openModal, startDownloads, useStore } from './store'
 
 function useShortcuts(): void {
   useEffect(() => {
@@ -29,7 +29,8 @@ function useShortcuts(): void {
         const project = projects.find((p) => p.id === selectedId)
         if (!project || queue.remaining[project.id]) return
         // Під час перегляду внизу інша головна кнопка, і скорочення натискає саме її.
-        void (reviewing ? approveCut(project.id, reviewing) : startDownloads(project, 'missing'))
+        if (reviewing) openModal({ type: 'download', projectId: project.id, scope: { kind: 'cut', sourceId: reviewing } })
+        else void startDownloads(project, 'missing')
       }
     }
     window.addEventListener('keydown', onKeyDown)

@@ -4,6 +4,7 @@ import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { DEFAULT_EXPORT } from '@shared/edl'
 import { DEFAULT_PARAMS, type Analysis, type AnalysisRun } from '../src/shared/ai'
 import { carKey, filterMoments, DEFAULT_FILTER } from '../src/shared/ai-filter'
 import { buildCut, cutItems } from '../src/shared/cut'
@@ -16,7 +17,7 @@ import { DEFAULT_OPTIONS, type AppEvent, type Settings } from '../src/shared/typ
 /** Справжні ffmpeg і ffprobe. Підставлені лише YouTube (готовий файл) і відповіді моделі. */
 const runnable = process.platform !== 'win32' && spawnSync('ffmpeg', ['-version']).status === 0
 const ID = 'dQw4w9WgXcQ'
-const settings = (ytDlpPath: string): Settings => ({ language: 'uk', rootDir: '', ytDlpPath, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, defaults: DEFAULT_OPTIONS })
+const settings = (ytDlpPath: string): Settings => ({ language: 'uk', rootDir: '', ytDlpPath, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, proxyQuality: '720', defaults: DEFAULT_OPTIONS, exportDefaults: DEFAULT_EXPORT })
 
 interface Call { prompt: string; images: number; body: any }
 const carFor = (id: number): string => ['bmw_m3_g80_black', 'bmw_g80', 'audi_rs6_grey'][id % 3]!

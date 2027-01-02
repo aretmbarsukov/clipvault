@@ -1,11 +1,12 @@
 import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, rm, stat } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { compatibilityIssues } from '@shared/media'
-import { ENCODER_LABELS, type AppEvent, type Clip, type DownloadOptions, type LogLine, type Quality, type QueueState, type Settings } from '@shared/types'
-import { watchUrl } from '@shared/youtube'
+import { shortSide, tierOf, type DownloadWish, type Tone } from '@shared/quality'
+import { ENCODER_LABELS, type AppEvent, type Clip, type ClipOrigin, type DownloadOptions, type EncoderId, type LogLine, type QueueState, type Settings } from '@shared/types'
+import { ConformError, type Chunk, type Conform, type Exec } from './conform/conform'
 import { clipPath, removeEmptyParent, TEMP_DIR } from './folders'
 import { renameWithRetry } from './json-file'
 import { clipBaseName, safeName, uniqueName } from './naming'
@@ -19,15 +20,15 @@ import {
   createProgressReader,
   parseProbe,
   planProcessing,
+  reducedFps,
   type ProcessRequest,
-  type Probe,
-  type ToneMapping
+  type Probe
 } from './services/ffmpeg'
-import { buildDownloadArgs, downloadSection, explainError, explainFfmpegError, isProgressLine, parseProgress } from './services/ytdlp'
-import { ffmpegCommand, ffprobeCommand, ytDlpCommand } from './tools'
+import { explainFfmpegError } from './services/ytdlp'
+import { ffmpegCommand, ffprobeCommand, toolCommands } from './tools'
 
-/** quality діє лише для цього завантаження й не змінює налаштувань проєкту. */
-export type ClipRequest = ClipRef & { quality?: Quality }
+/** wish діє лише для цього завантаження й не змінює налаштувань проєкту. */
+export type ClipRequest = ClipRef & { wish?: Partial<DownloadWish> }
 
 interface Job extends ClipRequest {
   projectId: string
@@ -36,6 +37,8 @@ interface Job extends ClipRequest {
 interface Active {
   job: Job
   cancelled: boolean
+  /** Перериває паузи й запити, коли жоден процес не працює. */
+  abort: AbortController
   process: RunHandle | null
   /** Завершується, коли кліп повністю оброблено й тимчасові файли прибрано. */
   settled: Promise<void>
@@ -44,6 +47,7 @@ interface Active {
 interface Deps {
   projects: Projects
   capabilities: Capabilities
+  conform: Conform
   settings: () => Settings
   emit: (event: AppEvent) => void
   log: (line: LogLine) => void
@@ -62,7 +66,16 @@ class ClipError extends Error {
   }
 }
 
+interface Processed {
+  path: string
+  probe: Probe
+  tone: Tone
+  encoder: EncoderId | null
+  failedEncoder: EncoderId | null
+}
+
 const STALL_MS = 5 * 60_000
+const seconds = (clip: Clip): { startSec: number; endSec: number } => ({ startSec: clip.startMs / 1000, endSec: clip.endMs / 1000 })
 
 /** Обробляє кліпи строго по одному, навіть якщо в черзі кілька проєктів. */
 export class DownloadQueue {
@@ -114,6 +127,7 @@ export class DownloadQueue {
     const active = this.active
     if (active && matches(active.job)) {
       active.cancelled = true
+      active.abort.abort()
       await active.process?.kill()
       await active.settled
     }
@@ -173,7 +187,7 @@ export class DownloadQueue {
       return 'skipped'
     }
     let settle = (): void => {}
-    const active: Active = { job, cancelled: false, process: null, settled: new Promise((resolve) => (settle = resolve)) }
+    const active: Active = { job, cancelled: false, abort: new AbortController(), process: null, settled: new Promise((resolve) => (settle = resolve)) }
     this.active = active
     this.publish()
     const tempDir = join(found.project.folder, TEMP_DIR, randomUUID())
@@ -203,6 +217,8 @@ export class DownloadQueue {
     const known =
       error instanceof ClipError
         ? error
+        : error instanceof ConformError
+        ? new ClipError(error.message, error.fatal)
         : code === 'ENOSPC'
           ? new ClipError(t('На диску закінчилося місце'), true)
           : new ClipError((error as Error).message)
@@ -248,88 +264,91 @@ export class DownloadQueue {
     this.info(`${tool} ${args.map((arg) => (/[\s;,]/.test(arg) ? `"${arg}"` : arg)).join(' ')}`)
   }
 
-  /** Завантаження копією потоків, аналіз, щонайбільше один прохід ffmpeg, перевірка результату. */
-  private async process(
-    active: Active,
-    tempDir: string
-  ): Promise<Pick<Clip, 'fileName' | 'sizeBytes' | 'media' | 'colorWarning'>> {
+  /** Кліпи того самого відео, які чекають на ті самі налаштування: їхні відрізки качаються разом. */
+  private batch(job: Job): { startSec: number; endSec: number }[] {
+    const same = (other: Job): boolean => other.projectId === job.projectId && other.sourceId === job.sourceId && JSON.stringify(other.wish ?? {}) === JSON.stringify(job.wish ?? {})
+    return this.jobs.filter(same).flatMap((other) => {
+      const clip = this.deps.projects.findClip(other.projectId, other)?.clip
+      return clip && !clip.orphan ? [seconds(clip)] : []
+    })
+  }
+
+  /** Оригінал з диска або YouTube, щонайбільше один прохід ffmpeg, перевірка результату. */
+  private async process(active: Active, tempDir: string): Promise<Pick<Clip, 'fileName' | 'sizeBytes' | 'media' | 'origin'>> {
     const { job } = active
     const { project, source, clip } = this.deps.projects.findClip(job.projectId, job)!
-    const options = { ...project.options, ...(job.quality ? { quality: job.quality } : {}) }
+    const options: DownloadOptions = { ...project.options, ...job.wish }
     if (!source.videoId) throw new ClipError(t('Посилання на відео некоректне'))
     await this.deps.projects.ensureFolder(project.id)
     await mkdir(tempDir, { recursive: true })
 
-    const videoSec = source.meta?.durationSec ?? null
-    const section = downloadSection(clip, options.precise, videoSec)
-    const input = await this.download(active, tempDir, section, options)
-    const probe = await this.probe(active, input)
-    this.checkLength(probe.durationMs, section, videoSec)
-
-    const trim = section.startMs !== clip.startMs || section.endMs !== clip.endMs
-    const plan = planProcessing(probe, options, trim)
-    let result = { path: input, probe, colorWarning: false }
-    if (plan.kind !== 'rename') {
-      this.setStage(job, 'converting')
-      const request: ProcessRequest = {
-        input,
-        output: join(tempDir, 'tmp_result.mp4'),
-        probe,
-        cut: plan.trim ? { offsetMs: clip.startMs - section.startMs, durationMs: clip.endMs - clip.startMs } : null,
+    const { exec, toneMapping } = await this.tools(active)
+    this.setStage(job, 'downloading')
+    const chunk = await this.deps.conform.acquire(
+      {
+        videoId: source.videoId,
+        meta: source.meta,
+        wish: { quality: options.quality, fpsCap: options.fpsCap, color: options.color },
         noAudio: options.noAudio,
-        frame: options.frame
-      }
-      const targetMs = request.cut?.durationMs ?? probe.durationMs ?? section.endMs - section.startMs
-      // Без відомої тривалості відео кінець відрізка міг законно вийти за межі ролика.
-      const minimumMs = videoSec === null ? 0 : Math.min(targetMs, videoSec * 1000 - clip.startMs) - 1000
-      result =
-        plan.kind === 'encode'
-          ? await this.encode(active, request, targetMs, minimumMs)
-          : await this.copy(active, request, targetMs, minimumMs)
-    } else {
-      this.setStage(job, 'checking')
-      this.info(t('Потік уже сумісний, перекодування не потрібне'))
-    }
+        canConvert: options.color !== 'hdr' && (options.precise || options.h264),
+        cookies: options.cookies,
+        toneMapping,
+        clip: seconds(clip),
+        batch: this.batch(job)
+      },
+      { exec, signal: active.abort.signal, onPercent: (percent) => this.deps.emit({ type: 'progress', ...job, percent }) }
+    )
+
+    const request = this.plan(chunk, clip, options, join(tempDir, 'tmp_result.mp4'))
+    const videoSec = source.meta?.durationSec ?? null
+    const targetMs = request.cut.durationMs
+    // Без відомої тривалості відео кінець відрізка міг законно вийти за межі ролика.
+    const minimumMs = videoSec === null ? 0 : Math.min(targetMs, videoSec * 1000 - clip.startMs) - 1000
+    const isCopy = planProcessing(chunk.probe, options, request) === 'copy'
+    this.setStage(job, 'converting')
+    const result = isCopy ? await this.copy(active, request, targetMs, minimumMs) : await this.encode(active, request, toneMapping, targetMs, minimumMs)
 
     const { media } = result.probe
     const issues = compatibilityIssues(media)
     this.info(issues.length ? t('Перевірка: обмежена сумісність ({0})', issues.join(', ')) : t('Перевірка: сумісно з Windows, CapCut, DaVinci і TikTok'))
+    const original = chunk.probe.media
+    const origin: ClipOrigin = {
+      tier: tierOf(original),
+      fps: Math.round(original.fps),
+      hdr: original.hdr !== null,
+      wanted: options.quality,
+      from: chunk.from,
+      tone: result.tone,
+      synced: chunk.sync !== 'none',
+      encoder: result.encoder,
+      failedEncoder: result.failedEncoder
+    }
     const { size } = await stat(result.path)
-    return { fileName: await this.place(job, result.path), sizeBytes: size, media, colorWarning: result.colorWarning }
+    return { fileName: await this.place(job, result.path), sizeBytes: size, media, origin }
   }
 
-  private async download(
-    active: Active,
-    tempDir: string,
-    section: { startMs: number; endMs: number },
-    options: DownloadOptions
-  ): Promise<string> {
-    const { job } = active
-    const settings = this.deps.settings()
-    const { source, clip } = this.deps.projects.findClip(job.projectId, job)!
-    this.setStage(job, 'downloading')
-    const tempName = `tmp_${clip.id}`
-    const args = buildDownloadArgs(watchUrl(source.videoId!), section, options, {
-      ffmpegPath: settings.ffmpegPath,
-      vertical: source.meta?.vertical ?? false,
-      tempName
-    })
-    this.logCommand('yt-dlp', args)
-    const { code, lines } = await this.exec(active, 'yt-dlp', ytDlpCommand(settings), args, {
-      cwd: tempDir,
-      onLine: (line) => {
-        this.deps.log({ text: line, transient: isProgressLine(line) })
-        const percent = parseProgress(line, section.endMs - section.startMs)
-        if (percent !== null) this.deps.emit({ type: 'progress', ...job, percent })
-      }
-    })
-    if (code !== 0) {
-      const { message, fatal } = explainError(lines)
-      throw new ClipError(message, fatal)
+  private plan({ path, probe, originSec, choice }: Chunk, clip: Clip, options: DownloadOptions, output: string): ProcessRequest {
+    const wanted = choice?.stream
+    // У кеші міг бути більший кадр, ніж просили: зменшуємо його локально.
+    const size = wanted && shortSide(probe.media) > shortSide(wanted) ? { width: Math.floor(wanted.width / 2) * 2, height: Math.floor(wanted.height / 2) * 2 } : null
+    return {
+      input: path,
+      output,
+      probe,
+      cut: { offsetMs: clip.startMs - originSec * 1000, durationMs: clip.endMs - clip.startMs },
+      noAudio: options.noAudio,
+      frame: options.frame,
+      size: options.frame === 'original' ? size : null,
+      fps: reducedFps(probe.media.fps, options.fpsCap)
     }
-    const file = (await readdir(tempDir)).find((name) => name.startsWith(`${tempName}.`) && !name.endsWith('.part'))
-    if (!file) throw new ClipError(t('yt-dlp завершився, але файл не створено. Подробиці в лозі'))
-    return join(tempDir, file)
+  }
+
+  private async tools(active: Active): Promise<{ exec: Exec; toneMapping: boolean }> {
+    const settings = this.deps.settings()
+    const commands = toolCommands(settings)
+    const exec: Exec = (tool, args, options = {}) => this.exec(active, tool, commands[tool], args, options)
+    const toneMapping = await this.deps.capabilities.toneMapping(commands.ffmpeg, (args) => exec('ffmpeg', args, { captureStdout: true, stallMs: 20_000 }))
+    return { exec, toneMapping }
   }
 
   private async probe(active: Active, path: string): Promise<Probe> {
@@ -366,37 +385,34 @@ export class DownloadQueue {
     return probe
   }
 
-  private async copy(active: Active, request: ProcessRequest, targetMs: number, minimumMs: number) {
+  private async copy(active: Active, request: ProcessRequest, targetMs: number, minimumMs: number): Promise<Processed> {
     await this.runFfmpeg(active, buildCopyArgs(request), targetMs)
-    return { path: request.output, probe: await this.verify(active, request.output, minimumMs), colorWarning: false }
+    return { path: request.output, probe: await this.verify(active, request.output, minimumMs), tone: 'none', encoder: null, failedEncoder: null }
   }
 
-  private async encode(active: Active, request: ProcessRequest, targetMs: number, minimumMs: number) {
-    const { capabilities } = this.deps
+  private async encode(active: Active, request: ProcessRequest, toneMapping: boolean, targetMs: number, minimumMs: number): Promise<Processed> {
     const settings = this.deps.settings()
     const command = ffmpegCommand(settings)
-    const runner = (args: string[]): Promise<RunResult> =>
-      this.exec(active, 'ffmpeg', command, args, { captureStdout: true, stallMs: 20_000 })
-    const encoder = await capabilities.encoder(command, settings.encoder, runner)
+    const encoder = await this.deps.capabilities.encoder(command, settings.encoder, (args) => this.exec(active, 'ffmpeg', command, args, { captureStdout: true, stallMs: 20_000 }))
     const isHdr = request.probe.media.hdr !== null
-    const toneMapping: ToneMapping = !isHdr ? 'none' : (await capabilities.toneMapping(command, runner)) ? 'zscale' : 'plain'
+    const tone: Tone = !isHdr ? 'none' : toneMapping ? 'zscale' : 'plain'
 
     // Від найкращого до найнадійнішого. Наступний варіант потрібен, лише якщо попередній не спрацював.
-    const attempts: { encoder: typeof encoder; toneMapping: ToneMapping }[] = [
-      { encoder, toneMapping },
-      ...(encoder === 'cpu' ? [] : [{ encoder: 'cpu' as const, toneMapping }]),
-      ...(toneMapping === 'zscale' ? [{ encoder: 'cpu' as const, toneMapping: 'plain' as const }] : [])
+    const attempts: { encoder: EncoderId; tone: Tone }[] = [
+      { encoder, tone },
+      ...(encoder === 'cpu' ? [] : [{ encoder: 'cpu' as const, tone }]),
+      ...(tone === 'zscale' ? [{ encoder: 'cpu' as const, tone: 'plain' as const }] : [])
     ]
     for (const [index, attempt] of attempts.entries()) {
       try {
-        const color = { none: '', zscale: t(', HDR у SDR через tone mapping'), plain: t(', HDR у 8 біт без tone mapping') }[attempt.toneMapping]
+        const color = { none: '', zscale: t(', HDR у SDR через tone mapping'), plain: t(', HDR у 8 біт без tone mapping') }[attempt.tone]
         this.info(t('Кодування: {0}{1}', ENCODER_LABELS[attempt.encoder], color))
         if (index > 0) this.setStage(active.job, 'converting')
-        await this.runFfmpeg(active, buildEncodeArgs(request, attempt.encoder, attempt.toneMapping), targetMs)
+        await this.runFfmpeg(active, buildEncodeArgs(request, attempt.encoder, attempt.tone), targetMs)
         const probe = await this.verify(active, request.output, minimumMs)
         const issues = compatibilityIssues(probe.media)
         if (issues.length) throw new ClipError(t('Файл не пройшов перевірку: {0}', issues.join(', ')))
-        return { path: request.output, probe, colorWarning: attempt.toneMapping === 'plain' }
+        return { path: request.output, probe, tone: attempt.tone, encoder: attempt.encoder, failedEncoder: attempt.encoder === encoder ? null : encoder }
       } catch (error) {
         const canRetry = error instanceof ClipError && !error.fatal && index < attempts.length - 1
         if (!canRetry) throw error
@@ -404,15 +420,6 @@ export class DownloadQueue {
       }
     }
     throw new ClipError(t('Не вдалося перекодувати кліп'))
-  }
-
-  /** Обрив мережі ffmpeg інколи вважає кінцем відео й завершується без помилки. */
-  private checkLength(actualMs: number | null, section: { startMs: number; endMs: number }, videoSec: number | null): void {
-    if (actualMs === null || videoSec === null) return
-    const expected = Math.min(section.endMs, videoSec * 1000) - section.startMs
-    if (actualMs < expected * 0.9 - 1000) {
-      throw new ClipError(t('Завантаження обірвалося: {0} с замість {1} с. Спробуйте докачати', Math.round(actualMs / 1000), Math.round(expected / 1000)))
-    }
   }
 
   /** «BMW M3 G80/» або порожній рядок, якщо опцію вимкнено чи машина невідома. */

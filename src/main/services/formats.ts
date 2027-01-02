@@ -1,4 +1,5 @@
 import type { CodecKey, CodecSupport } from '@shared/codecs'
+import { isTenBit } from '@shared/quality'
 import type { PreviewQuality } from '@shared/types'
 
 /** Прямий потік YouTube, який HTML-плеєр може відтворити без маніфесту. */
@@ -42,8 +43,6 @@ function codecKey(container: string, codec: string, table: [RegExp, string][]): 
 }
 
 const isNone = (codec: string): boolean => !codec || codec === 'none'
-/** VP9 профілю 2 та AV1 з позначкою .10 це 10 біт, навіть якщо dynamic_range не вказано. */
-const isTenBit = (codec: string): boolean => /^(vp9\.2|vp09\.0?2)/.test(codec) || /^av01\.[^.]*\.[^.]*\.10/.test(codec)
 
 function expiry(url: string): number | null {
   const seconds = Number(/[?&/]expire[=/](\d{9,11})/.exec(url)?.[1])

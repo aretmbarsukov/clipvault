@@ -9,15 +9,19 @@ export class JobCancelled extends Error {
 
 /** Послідовність процесів, яку можна скасувати будь-якої миті. */
 export class Job {
-  private cancelled = false
+  private readonly abort = new AbortController()
   private process: RunHandle | null = null
 
+  get signal(): AbortSignal {
+    return this.abort.signal
+  }
+
   async exec(command: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
-    if (this.cancelled) throw new JobCancelled()
+    if (this.signal.aborted) throw new JobCancelled()
     this.process = run(command, args, { stallMs: 5 * 60_000, ...options })
     try {
       const result = await this.process.result
-      if (this.cancelled) throw new JobCancelled()
+      if (this.signal.aborted) throw new JobCancelled()
       return result
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -30,7 +34,7 @@ export class Job {
   }
 
   async cancel(): Promise<void> {
-    this.cancelled = true
+    this.abort.abort()
     await this.process?.kill()
   }
 }

@@ -1,7 +1,10 @@
 import type { AiMemory, AiStatus, Analysis, AnalysisRun } from './ai'
 import type { CodecSupport } from './codecs'
+import type { ExportOptions, Montage } from './edl'
+import type { DownloadWish, Quality, Tone, VideoStream } from './quality'
 
-export type Quality = '2160' | '1440' | '1080' | 'best'
+export type { ColorMode, FpsCap, Quality } from './quality'
+
 export type CookiesBrowser = 'none' | 'chrome' | 'edge' | 'firefox'
 export type ProjectStatus = 'active' | 'done' | 'cleaned'
 export type ClipStatus = 'idle' | 'queued' | 'downloading' | 'converting' | 'checking' | 'done' | 'error'
@@ -12,6 +15,8 @@ export type EncoderChoice = 'auto' | EncoderId
 export type DeleteMode = 'trash' | 'permanent'
 /** Якість перегляду в плеєрі. На завантаження не впливає. */
 export type PreviewQuality = '360' | '480' | '720' | '1080'
+/** Якість легкої копії для AI-розбору. Із 720p можна різати кліпи без повторного скачування. */
+export type ProxyQuality = '480' | '720'
 /** Як відмічати моменти: у плеєрі чи старим текстовим полем. */
 export type MarkMode = 'player' | 'text'
 /** auth: потрібен вхід (cookies); gone: відео приватне чи видалене; format: у цій збірці нічого відтворити. */
@@ -19,16 +24,11 @@ export type ErrorCode = 'auth' | 'ytdlp' | 'deno' | 'gone' | 'network' | 'format
 /** Чому YouTube не віддав потік: expired означає, що підписана адреса більше не діє. */
 export type StreamFailure = 'expired' | 'network'
 
-export interface DownloadOptions {
-  quality: Quality
+export interface DownloadOptions extends DownloadWish {
   frame: FrameFormat
-  /** Брати SDR-потік, якщо він є. */
-  preferSdr: boolean
-  /** Діє лише без preferSdr: не перекодовувати HDR, навіть якщо ввімкнено h264. */
-  keepHdr: boolean
   /** Точна порізка: запас під час завантаження, потім різ на локальному файлі. */
   precise: boolean
-  /** Гарантувати H.264 8-bit SDR + AAC на виході. */
+  /** Гарантувати H.264 8-bit SDR + AAC на виході. На «Оригінал HDR» не діє. */
   h264: boolean
   noAudio: boolean
   /** Розкладати готові кліпи по підпапках за машиною з AI-розбору. */
@@ -50,7 +50,10 @@ export interface Settings {
   previewQuality: PreviewQuality
   /** Прибирати легку копію, щойно вся затверджена нарізка скачалася. */
   cleanProxy: boolean
+  proxyQuality: ProxyQuality
   defaults: DownloadOptions
+  /** Якість фінального рендеру в нових проєктах. */
+  exportDefaults: ExportOptions
 }
 
 /** Властивості готового файлу за даними ffprobe. */
@@ -62,6 +65,24 @@ export interface MediaInfo {
   fps: number
   hdr: 'HLG' | 'PQ' | null
   audioCodec: string | null
+}
+
+/** Звідки взявся готовий кліп і що з ним зробили. */
+export interface ClipOrigin {
+  /** Якість і fps потоку, з якого вирізано кліп. */
+  tier: number
+  fps: number
+  hdr: boolean
+  /** Якість, яку просили. */
+  wanted: Quality
+  from: 'youtube' | 'proxy'
+  tone: Tone
+  /** false: початок шматка не вдалося підтвердити, тож збіг зі звуком варто перевірити. */
+  synced: boolean
+  /** null: відео скопійовано без перекодування. */
+  encoder: EncoderId | null
+  /** Відеокарта, яка не впоралася, тож кодував процесор. */
+  failedEncoder: EncoderId | null
 }
 
 export interface Clip {
@@ -76,8 +97,8 @@ export interface Clip {
   sizeBytes: number
   error: string | null
   media: MediaInfo | null
-  /** HDR переведено у 8 біт без tone mapping, тож кольори варто перевірити. */
-  colorWarning: boolean
+  /** null у кліпів, скачаних до версії 1.8. */
+  origin: ClipOrigin | null
   /** Файл є, але рядка в списку таймкодів уже немає. */
   orphan: boolean
   /** Позначено для «Скачати обрані». */
@@ -101,9 +122,10 @@ export interface VideoMeta {
   channel: string
   durationSec: number | null
   thumbnail: string | null
-  maxHeight: number | null
-  /** Наявні якості від найвищої та найбільший fps кожної. height це менша сторона кадру. */
-  qualities: { height: number; fps: number }[]
+  /** Відеопотоки, які віддає YouTube. Порожньо, якщо дані збережено до версії 1.8. */
+  streams: VideoStream[]
+  /** Розмір найважчої звукової доріжки. */
+  audioBytes: number | null
   vertical: boolean
   chapters: VideoChapter[]
   /** Графік «найчастіше переглядають» з YouTube, значення від 0 до 1. */
@@ -124,6 +146,32 @@ export interface FolderStats {
   files: number
 }
 
+/** Чесний підсумок фінального рендеру за даними ffprobe. */
+export interface RenderResult {
+  id: string
+  createdAt: string
+  fileName: string
+  sizeBytes: number
+  media: MediaInfo
+  mbps: number
+  durationSec: number
+  encoder: EncoderId
+  failedEncoder: EncoderId | null
+  sources: SourceSummary[]
+}
+
+/** Скільки кліпів узято з потоку такої якості. */
+export interface SourceSummary {
+  tier: number
+  fps: number
+  hdr: boolean
+  tone: Tone
+  from: 'youtube' | 'proxy'
+  /** Просили більше, ніж є у джерелі. */
+  missed: Quality | null
+  count: number
+}
+
 export interface Project {
   id: string
   name: string
@@ -138,6 +186,9 @@ export interface Project {
   updatedAt: string
   options: DownloadOptions
   sources: Source[]
+  montage: Montage
+  /** Останні рендери, найновіший перший. */
+  renders: RenderResult[]
   stats: FolderStats
 }
 
@@ -186,6 +237,8 @@ export interface TaskState {
   projectId: string
   label: string
   percent: number | null
+  /** Що саме зараз робиться: «Кліп 3 з 12». */
+  step?: string
 }
 
 export interface AppSnapshot {
@@ -248,9 +301,9 @@ export type AppEvent =
 
 export const DEFAULT_OPTIONS: DownloadOptions = {
   quality: '2160',
+  fpsCap: 'auto',
+  color: 'sdr',
   frame: 'original',
-  preferSdr: true,
-  keepHdr: true,
   precise: true,
   h264: true,
   noAudio: false,
@@ -259,18 +312,16 @@ export const DEFAULT_OPTIONS: DownloadOptions = {
   pauseSec: 1
 }
 
-export const QUALITIES: { value: Quality; label: string }[] = [
-  { value: '2160', label: '4K (2160p)' },
-  { value: '1440', label: '2K (1440p)' },
-  { value: '1080', label: 'Full HD (1080p)' },
-  { value: 'best', label: 'Найкраща' }
-]
-
 export const PREVIEW_QUALITIES: { value: PreviewQuality; label: string }[] = [
   { value: '360', label: '360p' },
   { value: '480', label: '480p' },
   { value: '720', label: '720p' },
   { value: '1080', label: '1080p' }
+]
+
+export const PROXY_QUALITIES: { value: ProxyQuality; label: string }[] = [
+  { value: '720', label: '720p' },
+  { value: '480', label: '480p' }
 ]
 
 export const MARK_MODES: { value: MarkMode; label: string }[] = [

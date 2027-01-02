@@ -1,11 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { renameSync } from 'node:fs'
+import { mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { DEFAULT_EXPORT } from '@shared/edl'
 import { compatibilityIssues } from '@shared/media'
-import { DEFAULT_OPTIONS, type AppEvent, type DownloadOptions, type Settings } from '@shared/types'
+import { Conform } from '../src/main/conform/conform'
+import { DEFAULT_OPTIONS, type AppEvent, type DownloadOptions, type Settings, type VideoMeta } from '@shared/types'
 import { JsonFile } from '../src/main/json-file'
 import { Previews } from '../src/main/previews'
 import { Projects } from '../src/main/projects'
@@ -40,11 +42,13 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     capabilities?: Capabilities
     ytDlpPath?: string
     carFolder?: () => Promise<string | null>
+    proxy?: string
+    meta?: VideoMeta
   }
-  async function setup(name: string, scenario: Scenario, { carFolder = async () => null, options = {}, timecodes = '0:11.5-0:16.5 entry drift', capabilities = new Capabilities(), ytDlpPath = fixture.command[scenario] }: Setup = {}) {
+  async function setup(name: string, scenario: Scenario, { carFolder = async () => null, options = {}, timecodes = '0:11.5-0:16.5 entry drift', capabilities = new Capabilities(), ytDlpPath = fixture.command[scenario], proxy, meta = fixture.meta[scenario] }: Setup = {}) {
     const events: AppEvent[] = []
     const logs: string[] = []
-    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, defaults: DEFAULT_OPTIONS })
+    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, proxyQuality: '720', defaults: DEFAULT_OPTIONS, exportDefaults: DEFAULT_EXPORT })
     const projects = new Projects([], {
       file: new JsonFile<unknown>(join(dir, `${name}.json`), () => {}, 5),
       emit: (event) => events.push(event),
@@ -53,9 +57,12 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     })
     let finished = (_: [number, number]): void => {}
     const done = new Promise<[number, number]>((resolve) => (finished = resolve))
+    const cache = join(dir, `cache ${name}`)
+    const conform = new Conform({ dir: () => cache, settings, log: ({ text }) => logs.push(text), refresh: async () => fixture.meta[scenario], proxy: async () => proxy ?? null, backoffMs: [10, 20] })
     const queue = new DownloadQueue({
       projects,
       capabilities,
+      conform,
       settings,
       emit: (event) => events.push(event),
       log: ({ text }) => logs.push(text),
@@ -66,16 +73,18 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     const sourceId = projects.get(id).sources[0]!.id
     projects.updateOptions(id, { pauseSec: 0, ...options })
     projects.updateSource(id, sourceId, { url: 'https://youtu.be/dQw4w9WgXcQ', timecodes })
-    projects.setMeta(id, sourceId, 'dQw4w9WgXcQ', { title: '', channel: '', durationSec: 40, thumbnail: null, maxHeight: null, vertical: false, qualities: [], chapters: [], heatmap: [] })
+    projects.setMeta(id, sourceId, 'dQw4w9WgXcQ', meta)
     const clips = () => projects.get(id).sources[0]!.clips
     const enqueue = () => queue.enqueue(id, clips().map((c) => ({ sourceId, clipId: c.id })))
     const stages = () => [
       ...new Set(events.flatMap((e) => (e.type === 'project' ? e.project.sources[0]!.clips.slice(0, 1).map((c) => c.status) : [])))
     ]
-    const deps = { projects, capabilities, settings, emit: (event: AppEvent) => void events.push(event), log: ({ text }: { text: string }) => void logs.push(text) }
+    const deps = { projects, capabilities, conform, settings, emit: (event: AppEvent) => void events.push(event), log: ({ text }: { text: string }) => void logs.push(text) }
     const tasks = new Tasks(deps)
     const previews = new Previews({ ...deps, dir: join(dir, 'previews') })
-    return { tasks, previews, projects, queue, id, sourceId, folder, events, logs, done, clips, enqueue, stages }
+    /** Скільки разів зверталися до YouTube. */
+    const downloads = (): string[] => logs.filter((l) => l.startsWith('▸ yt-dlp'))
+    return { cache, conform, downloads, tasks, previews, projects, queue, id, sourceId, folder, events, logs, done, clips, enqueue, stages }
   }
 
   const processes = (): string => {
@@ -88,7 +97,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
 
   it('отримує дані про відео', async () => {
     const { stdout } = await run(fixture.command.sdr, buildMetaArgs('https://youtu.be/x', 'none', ''), { captureStdout: true }).result
-    expect(parseMeta(stdout)).toMatchObject({ durationSec: 40, maxHeight: 248, vertical: false, channel: 'Test channel' })
+    expect(parseMeta(stdout)).toMatchObject({ durationSec: 40, streams: [{ id: '313', range: 'SDR', height: 248 }, { id: '337', range: 'HLG' }], vertical: false, channel: 'Test channel' })
     expect(parseMeta(stdout)!.chapters[1]).toEqual({ startSec: 15, endSec: 40, title: 'Дрифт' })
     expect(parseMeta(stdout)!.heatmap).toHaveLength(20)
   })
@@ -99,7 +108,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     ['розмитий фон з HDR', 'hdrOnly', 'blur']
   ])('вертикальний кадр 9:16: %s', async (name, scenario, frame) => {
     // «Без точної порізки» й збереження HDR не мають скасувати зміну кадру.
-    const t = await setup(`vertical ${name}`, scenario, { options: { frame, precise: false, preferSdr: false }, timecodes: '0:12-0:13' })
+    const t = await setup(`vertical ${name}`, scenario, { options: { frame, precise: false, color: 'hdr' }, timecodes: '0:12-0:13' })
     t.enqueue()
     expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
     expect(t.clips()[0]!.media).toMatchObject({ width: 1080, height: 1920, codec: 'h264', bitDepth: 8, hdr: null })
@@ -171,7 +180,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     await audio
     const files = await readdir(t.folder)
     expect(files).toHaveLength(3)
-    expect(files.find((f) => f.endsWith('.mp3'))).toBe('dQw4w9WgXcQ.mp3')
+    expect(files.find((f) => f.endsWith('.mp3'))).toBe('Tokyo night drift, повний заїзд.mp3')
     expect(t.projects.get(t.id).stats.files).toBe(3)
   })
 
@@ -199,7 +208,6 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
   it.each<[string, Scenario, Partial<DownloadOptions>]>([
     ['SDR VP9', 'sdr', {}],
     ['лише HDR', 'hdrOnly', {}],
-    ['HDR за вибором, але без збереження оригіналу', 'sdr', { preferSdr: false, keepHdr: false }],
     ['H.264 + AAC', 'h264', {}],
     ['без H.264-опції', 'sdr', { h264: false }]
   ])('точна порізка до кадру, H.264 8-bit: %s', async (name, scenario, options) => {
@@ -209,7 +217,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     expect(await readdir(t.folder)).toEqual(['00.11,5-00.16,5 entry drift.mp4'])
     const clip = t.clips()[0]!
     expect(clip.media).toMatchObject({ codec: 'h264', bitDepth: 8, hdr: null, audioCodec: 'aac', fps: 30 })
-    expect(clip.colorWarning).toBe(false)
+    expect(clip.origin).toMatchObject({ tier: 248, wanted: '2160', from: 'youtube', tone: scenario === 'hdrOnly' ? 'zscale' : 'none', synced: true, encoder: 'cpu', failedEncoder: null })
     const { beep, ...frames } = await inspectClip(join(t.folder, clip.fileName!))
     expect(frames).toEqual(EXACT)
     expect(Math.abs(beep! - 0.5)).toBeLessThan(0.02)
@@ -221,9 +229,9 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     const t = await setup('rename', 'h264', { options: { precise: false } })
     t.enqueue()
     expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
-    expect(t.stages()).not.toContain('converting')
     expect(compatibilityIssues(t.clips()[0]!.media!)).toEqual([])
-    expect(t.logs.some((l) => l.startsWith('▸ ffmpeg'))).toBe(false)
+    expect(t.clips()[0]!.origin!.encoder).toBeNull()
+    expect(t.logs.some((l) => l.startsWith('▸ ffmpeg') && l.includes('libx264'))).toBe(false)
   })
 
   it('без точної порізки й без H.264 лишає оригінальний потік', async () => {
@@ -235,9 +243,10 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
 
   it('качає один кліп в іншій якості, не змінюючи налаштувань проєкту', async () => {
     const t = await setup('quality', 'sdr', { options: { quality: '1080' } })
-    t.queue.enqueue(t.id, [{ sourceId: t.sourceId, clipId: t.clips()[0]!.id, quality: '1440' }])
+    t.queue.enqueue(t.id, [{ sourceId: t.sourceId, clipId: t.clips()[0]!.id, wish: { quality: '1440' } }])
     expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
-    expect(t.logs.find((l) => l.startsWith('▸ yt-dlp'))).toContain('height<=1440')
+    expect(t.downloads()[0]).toContain('height<=1440')
+    expect(t.clips()[0]!.origin!.wanted).toBe('1440')
     expect(t.projects.get(t.id).options.quality).toBe('1080')
     expect(t.clips()[0]!.status).toBe('done')
   })
@@ -251,7 +260,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
   })
 
   it.each([['sdr', 'vp9'], ['hdrOnly', 'av1']] as const)('оригінал HDR не чіпає (%s)', async (scenario, codec) => {
-    const t = await setup(`keep ${scenario}`, scenario, { options: { preferSdr: false } })
+    const t = await setup(`keep ${scenario}`, scenario, { options: { color: 'hdr' } })
     t.enqueue()
     expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
     expect(t.clips()[0]!.media).toMatchObject({ codec, bitDepth: 10, hdr: 'HLG' })
@@ -264,7 +273,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     const t = await setup('plain', 'hdrOnly', { capabilities })
     t.enqueue()
     expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
-    expect(t.clips()[0]).toMatchObject({ colorWarning: true, media: { codec: 'h264', bitDepth: 8, hdr: null } })
+    expect(t.clips()[0]).toMatchObject({ origin: { tone: 'plain', hdr: true }, media: { codec: 'h264', bitDepth: 8, hdr: null } })
   })
 
   it('коли GPU відмовляє на реальному кліпі, переходить на libx264', async () => {
@@ -274,7 +283,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     t.enqueue()
     expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
     expect(t.logs.some((l) => l.includes('NVIDIA NVENC не впорався'))).toBe(true)
-    expect(t.clips()[0]!.media).toMatchObject({ codec: 'h264', bitDepth: 8 })
+    expect(t.clips()[0]).toMatchObject({ media: { codec: 'h264', bitDepth: 8 }, origin: { encoder: 'cpu', failedEncoder: 'nvenc' } })
   })
 
   it.each(['downloading', 'converting'] as const)('«Зупинити» на етапі %s вбиває процеси й прибирає tmp', async (stage) => {
@@ -289,9 +298,137 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     expect(processes()).toBe('')
     expect(t.clips().map((c) => c.status)).toEqual(['idle', 'idle'])
     expect(await readdir(t.folder)).toEqual([])
+    expect((await readdir(t.cache).catch(() => [])).filter((n) => n.startsWith('tmp_'))).toEqual([])
     t.projects.updateSource(t.id, t.sourceId, { timecodes: '0:10-0:12' })
     t.enqueue()
     expect(await t.done).toEqual([1, 0])
+  })
+
+  const frames = async (t: Awaited<ReturnType<typeof setup>>, index = 0) => inspectClip(join(t.folder, t.clips()[index]!.fileName!))
+
+  it('сусідні кліпи качає одним відрізком, а повторне скачування зі зсувом на 0,3 с бере з диска', async () => {
+    const t = await setup('chunks', 'sdr', { timecodes: '0:20-0:21\n0:23-0:24' })
+    t.enqueue()
+    expect(await t.done, t.logs.join('\n')).toEqual([2, 0])
+    expect(t.downloads()).toHaveLength(1)
+    expect(t.downloads()[0]).toContain('*15-29')
+    expect([await frames(t, 0), await frames(t, 1)]).toMatchObject([{ first: 600, last: 629 }, { first: 690, last: 719 }])
+    await t.projects.deleteClip(t.id, { sourceId: t.sourceId, clipId: t.clips()[0]!.id })
+    t.projects.updateSource(t.id, t.sourceId, { timecodes: '0:20.3-0:21.3' })
+    t.enqueue()
+    while (!t.clips().find((c) => c.id === '20300-21300')?.fileName) await new Promise((r) => setTimeout(r, 20))
+    expect(t.downloads()).toHaveLength(1)
+    expect(await frames(t, 0)).toMatchObject({ count: 30, first: 609, last: 638 })
+  })
+
+  it('коли потрібна більша частина відео, качає його цілим і не губить кадри', async () => {
+    const t = await setup('full', 'sdr', { timecodes: '0:02-0:20\n0:36-0:39.5' })
+    t.enqueue()
+    expect(await t.done, t.logs.join('\n')).toEqual([2, 0])
+    expect(t.downloads()).toHaveLength(1)
+    expect(t.downloads()[0]).not.toContain('--download-sections')
+    expect([await frames(t, 0), await frames(t, 1)]).toMatchObject([{ count: 540, first: 60, last: 599 }, { count: 105, first: 1080, last: 1184 }])
+  })
+
+  it.each([
+    ['цілий файл', '0:02-0:20\n0:30-0:31', [{ count: 1080, first: 120, last: 1199 }, { count: 60, first: 1800, last: 1859 }]],
+    ['шматок від нульової секунди', '0:01-0:02', [{ count: 60, first: 60, last: 119 }]]
+  ])('службовий початок AAC не зсуває різ на кадр у 60 fps: %s', async (name, timecodes, expected) => {
+    const t = await setup(`priming ${name}`, 'fast', { timecodes })
+    t.enqueue()
+    expect(await t.done, t.logs.join('\n')).toEqual([expected.length, 0])
+    expect(await Promise.all(expected.map((_, i) => frames(t, i)))).toMatchObject(expected)
+  })
+
+  it('1080p з диска підходить для 720p, а для 1080p після 720p качає заново', async () => {
+    const t = await setup('reuse', 'ladder', { options: { quality: '1080' }, timecodes: '0:20-0:21' })
+    const again = async (wish: Partial<DownloadOptions>, height: number): Promise<void> => {
+      t.queue.enqueue(t.id, [{ sourceId: t.sourceId, clipId: t.clips()[0]!.id, wish }])
+      while (t.queue.isBusy(t.id)) await new Promise((r) => setTimeout(r, 20))
+      expect(t.clips()[0], t.logs.join('\n')).toMatchObject({ status: 'done', error: null, media: { height } })
+      expect(await frames(t)).toMatchObject({ count: 30, first: 600, last: 629 })
+    }
+    await again({}, 1080)
+    expect(t.clips()[0]!.origin).toMatchObject({ tier: 1080, from: 'youtube' })
+    await again({ quality: '720' }, 720)
+    await again({ quality: '2160' }, 1080)
+    expect(t.downloads()).toHaveLength(1)
+    await t.conform.clear()
+    await again({ quality: '720' }, 720)
+    await again({}, 1080)
+    expect(t.downloads()).toHaveLength(3)
+  })
+
+  it('720p ріже з легкої копії без жодного звернення до YouTube', async () => {
+    const t = await setup('proxy', 'ladder', { options: { quality: '720' }, proxy: fixture.proxy.hd })
+    t.enqueue()
+    expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
+    expect(t.downloads()).toEqual([])
+    expect(t.clips()[0]).toMatchObject({ media: { height: 720 }, origin: { from: 'proxy', tier: 720 } })
+    expect(await frames(t)).toMatchObject(EXACT)
+  })
+
+  it.each([
+    ['за звуком', 'small', {}, 'звук'],
+    ['за кадрами, якщо відео німе', 'silent', { noAudio: true }, 'кадри']
+  ] as const)('контейнер загубив час початку: знаходить його %s', async (name, proxy, options, how) => {
+    const t = await setup(`reset ${name}`, 'reset', { options, proxy: fixture.proxy[proxy] })
+    t.enqueue()
+    expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
+    expect(t.logs.find((l) => l.includes('Початок шматка'))).toContain(how)
+    expect(t.clips()[0]!.origin!.synced).toBe(true)
+    expect(t.downloads()).toHaveLength(1)
+    const found = await frames(t)
+    expect(found.count).toBe(150)
+    expect(Math.abs(found.first - EXACT.first), t.logs.join('\n')).toBeLessThanOrEqual(1)
+  })
+
+  it('без копії й без часу в контейнері качає ще раз і просить перевірити синхрон', async () => {
+    const t = await setup('reset alone', 'reset')
+    t.enqueue()
+    expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
+    expect(t.downloads()).toHaveLength(2)
+    expect(t.clips()[0]!.origin!.synced).toBe(false)
+    expect(await frames(t)).toMatchObject(EXACT)
+  })
+
+  it('після 403 оновлює список форматів і пробує знову, не зупиняючи чергу', async () => {
+    const t = await setup('403', 'sdr')
+    fixture.failNext(1)
+    t.enqueue()
+    expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
+    expect(t.downloads()).toHaveLength(2)
+    fixture.setStatus(403)
+    const broken = await setup('403 always', 'sdr', { timecodes: '0:01-0:02\n0:30-0:31' })
+    broken.enqueue()
+    const result = await broken.done
+    fixture.setStatus(null)
+    expect(result).toEqual([0, 2])
+    expect(broken.downloads()).toHaveLength(6)
+    expect(broken.downloads()[2]).not.toContain('313+bestaudio')
+    expect(await readdir(broken.cache)).toEqual([])
+  })
+
+  it('«Тільки нативний SDR» не качає HDR і пояснює чому', async () => {
+    const t = await setup('native', 'hdrOnly', { options: { color: 'native' } })
+    t.enqueue()
+    expect(await t.done).toEqual([0, 1])
+    expect(t.clips()[0]!.error).toContain('немає SDR-версії')
+    expect(t.downloads()).toEqual([])
+  })
+
+  it('кеш прибирає лише власні файли', async () => {
+    const t = await setup('prune', 'sdr')
+    t.enqueue()
+    await t.done
+    writeFileSync(join(t.cache, 'мій.prproj'), 'x')
+    writeFileSync(join(t.cache, 'c_0123456789abcdef.mkv'), 'x')
+    mkdirSync(join(t.cache, 'tmp_conform_dead'))
+    await t.conform.prune()
+    expect((await readdir(t.cache)).filter((n) => !/^c_/.test(n)).sort()).toEqual(['conform_cache.json', 'мій.prproj'])
+    expect(await t.conform.storage()).toMatchObject({ files: 1 })
+    await t.conform.clear()
+    expect((await readdir(t.cache)).filter((n) => n !== 'conform_cache.json')).toEqual(['мій.prproj'])
   })
 
   it('без yt-dlp зупиняє чергу зі зрозумілою помилкою', async () => {

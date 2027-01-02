@@ -1,6 +1,7 @@
 import { setLanguage, t } from '@shared/i18n'
 import { create } from 'zustand'
 import type { AiMemory, AiStatus, Analysis, AnalysisRun } from '@shared/ai'
+import type { DownloadScope } from '@shared/forecast'
 import type { AppEvent, Environment, LogLine, Project, QueueState, Settings, Source, TaskState, UpdateState } from '@shared/types'
 import { parseYouTubeId, watchUrl } from '@shared/youtube'
 import { api } from './lib/api'
@@ -20,6 +21,7 @@ export type ModalState =
   | { type: 'deleteProject'; projectId: string }
   | { type: 'clip'; projectId: string; sourceId: string; clipId: string }
   | { type: 'shift'; projectId: string; sourceId: string }
+  | { type: 'download'; projectId: string; scope: DownloadScope }
   | { type: 'whatsNew' }
   | { type: 'aiMemory' }
   | {
@@ -181,8 +183,8 @@ export async function addLinks(text: string): Promise<void> {
   }, ids.length === 1 ? t('Відео додано') : t('Додано відео: {0}', ids.length))
 }
 
-export async function startDownloads(project: Project, mode: 'missing' | 'all'): Promise<void> {
-  await attempt(async () => {
+export function startDownloads(project: Project, mode: 'missing' | 'all'): Promise<boolean> {
+  return attempt(async () => {
     const count = await api.startDownloads(project.id, mode)
     if (!count) toast(t('Немає кліпів для завантаження'), 'info')
   })

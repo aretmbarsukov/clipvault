@@ -2,16 +2,17 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { DEFAULT_EXPORT } from '@shared/edl'
 import { DEFAULT_OPTIONS, type Settings } from '@shared/types'
 import { clipPath, measureFolder } from '../src/main/folders'
 import { JsonFile } from '../src/main/json-file'
 import { clipBaseName, safeName, uniqueName } from '../src/main/naming'
 import { createLineSplitter, run } from '../src/main/services/process'
 import { Projects } from '../src/main/projects'
-import { toProjects } from '../src/main/sanitize'
+import { toProjects, toSettings } from '../src/main/sanitize'
 import { Capabilities } from '../src/main/services/capabilities'
-import { buildEncodeArgs, createProgressReader, parseProbe, planProcessing, type Probe } from '../src/main/services/ffmpeg'
-import { buildDownloadArgs, buildFormat, downloadSection, explainError, explainFfmpegError, parseProgress } from '../src/main/services/ytdlp'
+import { buildEncodeArgs, createProgressReader, parseProbe, planProcessing, reducedFps, type Probe } from '../src/main/services/ffmpeg'
+import { buildChunkArgs, explainError, explainFfmpegError, parseProgress } from '../src/main/services/ytdlp'
 
 let dir: string
 let opened: JsonFile<unknown>[]
@@ -73,7 +74,7 @@ describe('JsonFile', () => {
 })
 
 describe('Projects', () => {
-  const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: '', ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, defaults: DEFAULT_OPTIONS })
+  const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: '', ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, proxyQuality: '720', defaults: DEFAULT_OPTIONS, exportDefaults: DEFAULT_EXPORT })
   const trashed: string[] = []
   const make = (): Projects => {
     const file = new JsonFile<unknown>(join(dir, 'projects.json'), fail, 5)
@@ -129,6 +130,22 @@ describe('Projects', () => {
     expect(projects.all()).toEqual([])
   })
 
+  it('називає відео, вихідники яких після очищення нікому не потрібні', async () => {
+    const projects = make()
+    const add = async (...urls: string[]) => {
+      const { id } = await projects.create({ name: 'p', note: '', folder: null })
+      projects.updateSource(id, projects.get(id).sources[0]!.id, { url: urls[0]! })
+      for (const url of urls.slice(1)) projects.addSource(id, url)
+      return id
+    }
+    const a = await add('https://youtu.be/aaaaaaaaaaa', 'https://youtu.be/bbbbbbbbbbb')
+    const b = await add('https://youtu.be/bbbbbbbbbbb')
+    expect(projects.videosOnlyIn([a])).toEqual(['aaaaaaaaaaa'])
+    expect(projects.videosOnlyIn([a, b])).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb'])
+    await projects.cleanup([b], 'trash')
+    expect(projects.videosOnlyIn([a])).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb'])
+  })
+
   it('видалена вручну папка дає 0 без помилок', async () => {
     const projects = make()
     const { id, folder } = await withClip(projects)
@@ -159,6 +176,40 @@ describe('Projects', () => {
     expect(restored).toEqual(projects.all())
     expect(toProjects({ projects: [null, 5, { id: 'x' }, { id: 'y', folder: '/y', sources: [{}], status: '?' }] })).toHaveLength(1)
   })
+
+  it('скачаний кліп стає слотом, а правки людини переживають перезапуск', async () => {
+    const projects = make()
+    const { id } = await withClip(projects)
+    const [slot] = projects.get(id).montage.slots
+    const clip = projects.get(id).sources[0]!.clips.find((c) => c.fileName)!
+    expect(slot).toMatchObject({ clipId: clip.id, sourceStart: clip.startMs / 1000, sourceEnd: clip.endMs / 1000, speed: 1, enabled: true })
+    projects.updateMontage(id, { slots: [{ ...slot, sourceStart: slot!.sourceStart + 0.3, speed: 0.5, videoId: 'aaaaaaaaaaa' }, { id: 'чужий' }], export: { size: '1440' } })
+    projects.setMusic(id, { path: '/m/трек.mp3', name: 'трек' })
+    const saved = projects.get(id).montage
+    // Підмінити відео через вікно не можна, так само як і додати слот.
+    expect(saved.slots).toEqual([{ ...slot, sourceStart: slot!.sourceStart + 0.3, speed: 0.5 }])
+    expect(saved.export).toEqual({ ...DEFAULT_EXPORT, size: '1440' })
+    expect(toProjects(JSON.parse(JSON.stringify({ projects: projects.all() })))[0]!.montage).toEqual(saved)
+  })
+
+  it('некоректні межі слота не приймаються', async () => {
+    const projects = make()
+    const { id } = await withClip(projects)
+    const [slot] = projects.get(id).montage.slots
+    projects.updateMontage(id, { slots: [{ ...slot, sourceStart: 50, sourceEnd: 10 }] })
+    expect(projects.get(id).montage.slots).toEqual([slot])
+  })
+})
+
+describe('налаштування з попередніх версій', () => {
+  const base: Settings = { language: 'uk', rootDir: '/r', ytDlpPath: '', ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, proxyQuality: '720', defaults: DEFAULT_OPTIONS, exportDefaults: DEFAULT_EXPORT }
+  it('старий вибір HDR зберігається, решта отримує «Сумісний SDR»', () => {
+    const color = (defaults: object): string => toSettings({ defaults }, base).defaults.color
+    expect(color({ preferSdr: false, keepHdr: true })).toBe('hdr')
+    expect(color({ preferSdr: true })).toBe('sdr')
+    expect(color({ preferSdr: false, keepHdr: false })).toBe('sdr')
+    expect(toSettings({ exportDefaults: { size: '2160', fps: 'x', customMbps: 9999 } }, base).exportDefaults).toMatchObject({ size: '2160', fps: 'auto', customMbps: 200 })
+  })
 })
 
 describe('yt-dlp та ffmpeg', () => {
@@ -168,53 +219,47 @@ describe('yt-dlp та ffmpeg', () => {
     transfer: media.hdr === 'PQ' ? 'smpte2084' : media.hdr ? 'arib-std-b67' : 'bt709',
     fullRange: false,
     startMs: 0,
-    durationMs: 10_000
+    durationMs: 10_000,
+    videoStartMs: 0,
+    audioStartMs: 0
   })
   const hlg = probe({ codec: 'av1', bitDepth: 10, hdr: 'HLG', audioCodec: 'opus' }, 'yuv420p10le')
 
-  it('обирає формат із запасними варіантами', () => {
-    const base = { quality: '2160' as const, preferSdr: true, noAudio: false }
-    expect(buildFormat(base)).toBe('bestvideo[height<=2160][dynamic_range=SDR]+bestaudio/bestvideo[height<=2160]+bestaudio/best')
-    expect(buildFormat({ ...base, noAudio: true })).toBe('bestvideo[height<=2160][dynamic_range=SDR]/bestvideo[height<=2160]/best')
-    expect(buildFormat({ ...base, preferSdr: false })).toBe('bestvideo[height<=2160]+bestaudio/best')
-    expect(buildFormat({ ...base, quality: 'best', preferSdr: false, noAudio: true })).toBe('bestvideo/best')
-    expect(buildFormat({ ...base, quality: '1080' }, true)).toContain('[width<=1080]')
-  })
-  it('додає запас лише для точної порізки й не виходить за межі відео', () => {
-    expect(downloadSection({ startMs: 1000, endMs: 5000 }, false, 60)).toEqual({ startMs: 1000, endMs: 5000 })
-    expect(downloadSection({ startMs: 1000, endMs: 5000 }, true, 60)).toEqual({ startMs: 0, endMs: 8000 })
-    expect(downloadSection({ startMs: 50_000, endMs: 58_500 }, true, 60)).toEqual({ startMs: 47_000, endMs: 60_000 })
-    expect(downloadSection({ startMs: 50_000, endMs: 58_500 }, true, null)).toEqual({ startMs: 47_000, endMs: 61_500 })
-  })
-  it('завантажує без перекодування', () => {
-    const args = buildDownloadArgs('https://www.youtube.com/watch?v=dQw4w9WgXcQ', { startMs: 77_500, endMs: 108_000 }, { ...DEFAULT_OPTIONS, cookies: 'firefox' }, { ffmpegPath: 'C:\\f f\\ffmpeg.exe', vertical: false, tempName: 'tmp_1' })
-    expect(args).toContain('*77.5-108')
+  it('завантажує шматок без перекодування й зберігає справжній час кадрів', () => {
+    const chunk = { section: { startSec: 72.5, endSec: 113 }, wish: DEFAULT_OPTIONS, format: { vertical: false, noAudio: false, toneMapping: true, streamId: '337' }, cookies: 'firefox' as const, ffmpegPath: 'C:\\f f\\ffmpeg.exe', tempName: 'chunk', container: 'mkv' as const }
+    const args = buildChunkArgs('https://www.youtube.com/watch?v=dQw4w9WgXcQ', chunk)
+    expect(args).toContain('*72.5-113')
     expect(args).not.toContain('--force-keyframes-at-cuts')
-    expect(args).toEqual(expect.arrayContaining(['--no-playlist', '--force-overwrites', 'tmp_1.%(ext)s']))
+    expect(args).toEqual(expect.arrayContaining(['--no-playlist', '--force-overwrites', 'chunk.%(ext)s', 'ffmpeg_o:-copyts -f matroska']))
     expect(args[args.indexOf('--ffmpeg-location') + 1]).toBe('C:\\f f\\ffmpeg.exe')
     expect(args[args.indexOf('--cookies-from-browser') + 1]).toBe('firefox')
     expect(args.slice(-2)).toEqual(['--', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'])
+    expect(buildChunkArgs('x', { ...chunk, section: null })).not.toContain('--download-sections')
   })
   it('перекодовує лише те, що треба', () => {
-    const o = DEFAULT_OPTIONS
-    expect(planProcessing(probe({}), o, false)).toEqual({ kind: 'rename' })
-    expect(planProcessing(probe({}), o, true)).toEqual({ kind: 'encode', trim: true })
-    expect(planProcessing(probe({ audioCodec: 'opus' }), o, false)).toEqual({ kind: 'copy', trim: false })
-    expect(planProcessing(probe({}), { ...o, noAudio: true }, false)).toEqual({ kind: 'copy', trim: false })
-    expect(planProcessing(probe({ bitDepth: 10 }, 'yuv420p10le'), o, false).kind).toBe('encode')
-    expect(planProcessing(probe({ codec: 'vp9' }), o, false).kind).toBe('encode')
-    expect(planProcessing(probe({ codec: 'vp9', audioCodec: 'opus' }), { ...o, h264: false }, false).kind).toBe('rename')
-    expect(planProcessing(hlg, o, true).kind).toBe('encode')
-    expect(planProcessing(hlg, { ...o, preferSdr: false }, true)).toEqual({ kind: 'copy', trim: true })
-    expect(planProcessing(hlg, { ...o, preferSdr: false }, false)).toEqual({ kind: 'rename' })
-    expect(planProcessing(hlg, { ...o, preferSdr: false, keepHdr: false }, true).kind).toBe('encode')
+    const same = { size: null, fps: null }
+    const rough = { ...DEFAULT_OPTIONS, precise: false }
+    expect(planProcessing(probe({}), rough, same)).toBe('copy')
+    expect(planProcessing(probe({ audioCodec: 'opus' }), rough, same)).toBe('copy')
+    expect(planProcessing(probe({}), DEFAULT_OPTIONS, same)).toBe('encode')
+    expect(planProcessing(probe({}), rough, { ...same, size: { width: 1920, height: 1080 } })).toBe('encode')
+    expect(planProcessing(probe({}), rough, { ...same, fps: '30' })).toBe('encode')
+    expect(planProcessing(probe({ bitDepth: 10 }, 'yuv420p10le'), rough, same)).toBe('encode')
+    expect(planProcessing(probe({ codec: 'vp9' }), rough, same)).toBe('encode')
+    expect(planProcessing(probe({ codec: 'vp9', audioCodec: 'opus' }), { ...rough, h264: false }, same)).toBe('copy')
+    expect(planProcessing(hlg, { ...rough, h264: false }, same)).toBe('encode')
+    expect(planProcessing(hlg, { ...DEFAULT_OPTIONS, color: 'hdr' }, same)).toBe('copy')
   })
-  it('завжди кодує у 8 біт і враховує зсув початку файлу', () => {
-    const request = { input: 'i', output: 'o', probe: { ...hlg, startMs: 20 }, cut: { offsetMs: 3000, durationMs: 5000 }, noAudio: false, frame: 'original' as const }
+  it('«До 30 fps» бере кожен другий кадр і не чіпає кінематографічні 24 та 25', () => {
+    expect([59.94, 60, 50, 29.97, 24].map((fps) => reducedFps(fps, '30'))).toEqual(['30000/1001', '30', '25', null, null])
+    expect(reducedFps(60, 'auto')).toBeNull()
+  })
+  it('завжди кодує у 8 біт і ріже від початку файлу', () => {
+    const request = { input: 'i', output: 'o', probe: { ...hlg, startMs: 20 }, cut: { offsetMs: 3000, durationMs: 5000 }, noAudio: false, frame: 'original' as const, size: null, fps: null }
     for (const encoder of ['cpu', 'nvenc', 'amf', 'qsv'] as const) {
       const args = buildEncodeArgs(request, encoder, 'zscale')
       expect(args[args.indexOf('-pix_fmt') + 1]).toMatch(/^(yuv420p|nv12)$/)
-      expect(args.join(' ')).toContain('-ss 1.480 -i i -ss 1.500 -t 5.000')
+      expect(args.join(' ')).toContain('-ss 1.500 -i i -ss 1.500 -t 5.000')
       expect(args.join(' ')).toContain('tonemap=tonemap=hable:desat=0')
       expect(args).not.toContain('-level')
     }

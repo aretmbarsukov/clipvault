@@ -12,6 +12,12 @@ export const ffmpegCommand = (settings: Settings): string => settings.ffmpegPath
 export const ffprobeCommand = ({ ffmpegPath }: Settings): string =>
   ffmpegPath ? join(dirname(ffmpegPath), `ffprobe${extname(ffmpegPath)}`) : 'ffprobe'
 
+export const toolCommands = (settings: Settings): Record<'yt-dlp' | 'ffmpeg' | 'ffprobe', string> => ({
+  'yt-dlp': ytDlpCommand(settings),
+  ffmpeg: ffmpegCommand(settings),
+  ffprobe: ffprobeCommand(settings)
+})
+
 const initialPath = process.env.PATH ?? ''
 
 /**

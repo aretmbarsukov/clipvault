@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { DEFAULT_EXPORT } from '@shared/edl'
 import { DEFAULT_PARAMS, type Analysis, type Mark, type Shot } from '@shared/ai'
 import { DEFAULT_FILTER, filterMoments } from '@shared/ai-filter'
 import { buildCut } from '@shared/cut'
@@ -29,7 +30,7 @@ describe('затвердження нарізки', () => {
   beforeEach(async () => {
     dir = await mkdtemp(join(tmpdir(), 'clipvault-approve-'))
     file = new JsonFile<unknown>(join(dir, 'projects.json'), () => {}, 5)
-    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: '', ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, defaults: DEFAULT_OPTIONS })
+    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: '', ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, proxyQuality: '720', defaults: DEFAULT_OPTIONS, exportDefaults: DEFAULT_EXPORT })
     projects = new Projects([], { file, emit: () => {}, settings, trash: async () => {} })
     const shots = [1, 2, 3, 4].map((id) => shot(id))
     analysis = {

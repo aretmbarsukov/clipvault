@@ -4,6 +4,7 @@ import { memo, type ReactNode } from 'react'
 import { keyframeUrl, type Mark, type Shot } from '@shared/ai'
 import type { SoundBadge } from '@shared/cut'
 import { formatTime } from '@shared/timecodes'
+import { formatSeconds } from '../../lib/format'
 import { IconButton } from '../ui'
 import { REASON_LABELS, SOUNDS, TYPES } from './labels'
 
@@ -78,7 +79,7 @@ export const ClipCard = memo(function ClipCard({
         <span className="bg-raised relative block aspect-video overflow-hidden rounded-t-lg">
           {best.keyframes > 0 && <img src={posterUrl(videoId, best)} alt="" loading="lazy" className="size-full object-contain" />}
           <span className="absolute bottom-1.5 left-1.5 rounded bg-black/75 px-1.5 text-[11px] tabular-nums">
-            {formatTime(Math.floor(startMs / 1000) * 1000)}{' · '}{t('{0} с', ((endMs - startMs) / 1000).toFixed(1))}
+            {formatTime(Math.floor(startMs / 1000) * 1000)}{' · '}{t('{0} с', formatSeconds((endMs - startMs) / 1000))}
           </span>
           <span className="absolute top-1.5 left-1.5 flex gap-1">
             {sound && (

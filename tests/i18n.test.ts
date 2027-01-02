@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { setLanguage, t, translate } from '@shared/i18n'
 import { RU } from '@shared/ru'
 import { parseTimecodes } from '@shared/timecodes'
-import { COOKIES, ENCODERS, FRAMES, QUALITIES } from '@shared/types'
+import { BITRATES, EXPORT_FPS, EXPORT_SIZES, SOUND_MODES } from '@shared/edl'
+import { COLOR_MODES, FPS_CAPS, QUALITIES } from '@shared/quality'
+import { COOKIES, ENCODERS, FRAMES } from '@shared/types'
 import { explainError } from '../src/main/services/ytdlp'
 import { files, formatBytes } from '../src/renderer/src/lib/format'
 
@@ -18,7 +20,7 @@ describe('мова інтерфейсу', () => {
       expect(slots(value), key).toEqual(slots(key))
       expect(value, key).not.toMatch(/[іїєґІЇЄҐ’]/)
     }
-    for (const { label } of [...QUALITIES, ...COOKIES, ...ENCODERS, ...FRAMES]) if (/[а-яіїє]/i.test(label)) expect(RU).toHaveProperty([label])
+    for (const { label } of [...QUALITIES, ...FPS_CAPS, ...COLOR_MODES, ...EXPORT_SIZES, ...EXPORT_FPS, ...BITRATES, ...SOUND_MODES, ...COOKIES, ...ENCODERS, ...FRAMES]) if (/[а-яіїє]/i.test(label)) expect(RU).toHaveProperty([label])
   })
 
   it('у коді немає українського тексту поза t()', () => {

@@ -6,6 +6,7 @@ import { cutItems, cutSummary, isDropped, trimmed, type CutItem, type CutSort } 
 import { formatClock, formatTime } from '@shared/timecodes'
 import type { Project, Source } from '@shared/types'
 import { api } from '../../lib/api'
+import { formatSeconds } from '../../lib/format'
 import { usePlayerKeys, useUndoKey } from '../../lib/keys'
 import { CONTEXT_MS, Reel, type Deck, type ReelState } from '../../lib/reel'
 import { attempt, toast, useStore } from '../../store'
@@ -26,7 +27,7 @@ const TAIL_MS = 1000
 const silentDeck = (): Deck => ({ currentTime: 0, ended: false, paused: true, play: () => Promise.resolve(), pause: () => {} })
 
 const titleOf = (item: CutItem): string => item.car?.label ?? t('Без машини')
-const seconds = (ms: number): string => t('{0} с', (ms / 1000).toFixed(1))
+const seconds = (ms: number): string => t('{0} с', formatSeconds(ms / 1000))
 const clock = (ms: number): string => formatTime(Math.round(ms / 1000) * 1000)
 
 /** Вибраний кліп переживає перемикання вкладок. */
@@ -230,7 +231,7 @@ export function AiReview({ project, source, analysis, running }: { project: Proj
       {!canPlay && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/50 px-6 text-center">
           {running ? (
-            <LoaderCircle size={26} strokeWidth={1.5} className="animate-spin" aria-label={t('Завантажуємо легку копію 480p')} />
+            <LoaderCircle size={26} strokeWidth={1.5} className="animate-spin" aria-label={t('Завантажуємо легку копію')} />
           ) : (
             <>
               <p>{broken ? t('Легка копія не відкривається') : t('Легкої копії вже немає на диску')}</p>

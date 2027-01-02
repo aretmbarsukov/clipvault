@@ -12,14 +12,16 @@ import type {
   DownloadOptions,
   Project,
   ProjectStatus,
+  RenderResult,
   Settings,
   Source,
   VideoMeta
 } from '@shared/types'
+import { syncSlots, type Montage } from '@shared/edl'
 import { clipPath, fileSize, measureFolder, removeEmptyParent, removeTemp, samePath } from './folders'
 import type { JsonFile } from './json-file'
 import { safeName, uniqueName } from './naming'
-import { syncClips, toOptions } from './sanitize'
+import { syncClips, toExport, toOptions, toSlots } from './sanitize'
 
 export interface ClipRef {
   sourceId: string
@@ -34,6 +36,8 @@ interface Deps {
 }
 
 const newSource = (): Source => ({ id: randomUUID(), url: '', videoId: null, meta: null, timecodes: '', clips: [] })
+
+const KEEP_RENDERS = 12
 
 /** Єдине місце, де змінюються проєкти. Кожна зміна зберігається і надсилається в інтерфейс. */
 export class Projects {
@@ -70,7 +74,9 @@ export class Projects {
   /** touch: чи вважати це зміною проєкту користувачем (впливає на дату оновлення). */
   private change(id: string, update: (project: Project) => Partial<Project>, touch = true): Project {
     const current = this.get(id)
-    const next = { ...current, ...update(current), ...(touch ? { updatedAt: new Date().toISOString() } : {}) }
+    const changed = { ...current, ...update(current), ...(touch ? { updatedAt: new Date().toISOString() } : {}) }
+    const slots = syncSlots(changed.montage.slots, changed.sources)
+    const next = slots === changed.montage.slots ? changed : { ...changed, montage: { ...changed.montage, slots } }
     this.items = this.items.map((p) => (p.id === id ? next : p))
     this.save()
     this.deps.emit({ type: 'project', project: next })
@@ -131,6 +137,8 @@ export class Projects {
       status: 'active',
       createdAt: now,
       updatedAt: now,
+      montage: { slots: [], export: this.deps.settings().exportDefaults, music: null },
+      renders: [],
       stats: { bytes: 0, files: 0 }
     }
     this.items = [project, ...this.items]
@@ -182,6 +190,25 @@ export class Projects {
 
   updateOptions(id: string, patch: Partial<DownloadOptions>): void {
     this.change(id, (p) => ({ options: toOptions(patch, p.options) }))
+  }
+
+  /** Музику сюди не передають: шлях до файлу обирає лише вікно системи. */
+  updateMontage(id: string, patch: { slots?: unknown; export?: unknown }): void {
+    this.change(id, ({ montage, sources }) => ({
+      montage: {
+        ...montage,
+        ...(patch.slots === undefined ? {} : { slots: toSlots(patch.slots, montage.slots, sources) }),
+        ...(patch.export === undefined ? {} : { export: toExport(patch.export, montage.export) })
+      }
+    }))
+  }
+
+  setMusic(id: string, music: Montage['music']): void {
+    this.change(id, ({ montage }) => ({ montage: { ...montage, music } }))
+  }
+
+  addRender(id: string, render: RenderResult): void {
+    if (this.items.some((p) => p.id === id)) this.change(id, (p) => ({ renders: [render, ...p.renders].slice(0, KEEP_RENDERS) }))
   }
 
   /** Порожню картку замінює, інакше додає нову. */
@@ -266,11 +293,13 @@ export class Projects {
         if (clip.fileName) sizes.set(clip.fileName, await fileSize(clipPath(project, clip.fileName)))
       }
     }
+    const gone = new Set<string>()
+    for (const { id: renderId, fileName } of project.renders) if ((await fileSize(clipPath(project, fileName))) === null) gone.add(renderId)
     const stats = await measureFolder(project.folder)
     const current = this.items.find((p) => p.id === id)
     if (!current) return
 
-    let changed = stats.bytes !== current.stats.bytes || stats.files !== current.stats.files
+    let changed = gone.size > 0 || stats.bytes !== current.stats.bytes || stats.files !== current.stats.files
     const sources = current.sources.map((source) => {
       let sourceChanged = false
       const clips = source.clips.map((clip) => {
@@ -283,7 +312,7 @@ export class Projects {
       changed ||= sourceChanged
       return sourceChanged ? syncClips({ ...source, clips }) : source
     })
-    if (changed) this.change(id, () => ({ stats, sources }), false)
+    if (changed) this.change(id, (p) => ({ stats, sources, renders: p.renders.filter((r) => !gone.has(r.id)) }), false)
   }
 
   private clipRefs(project: Project): ClipRef[] {
@@ -329,6 +358,13 @@ export class Projects {
       preview.projects.push({ id, name: project.name, files: clips.length, bytes })
     }
     return preview
+  }
+
+  /** Відео цих проєктів, яких немає в інших неочищених. */
+  videosOnlyIn(ids: string[]): string[] {
+    const videos = (project: Project): string[] => project.sources.flatMap((s) => (s.videoId ? [s.videoId] : []))
+    const needed = new Set(this.items.filter((p) => !ids.includes(p.id) && p.status !== 'cleaned').flatMap(videos))
+    return [...new Set(ids.flatMap((id) => videos(this.get(id))))].filter((id) => !needed.has(id))
   }
 
   async cleanup(ids: string[], mode: DeleteMode): Promise<void> {

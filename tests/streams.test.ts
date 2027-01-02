@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_EXPORT } from '@shared/edl'
 import { detectSupport } from '@shared/codecs'
 import { DEFAULT_OPTIONS, type AppEvent, type Project, type Settings, type StreamRequest } from '@shared/types'
 import { JsonFile } from '../src/main/json-file'
@@ -52,7 +53,7 @@ describe.skipIf(process.platform === 'win32')('потоки для плеєра'
     dir = mkdtempSync(join(tmpdir(), 'clipvault-streams-'))
     ytDlp = join(dir, 'yt-dlp')
     events = []
-    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: ytDlp, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, defaults: DEFAULT_OPTIONS })
+    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: ytDlp, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, proxyQuality: '720', defaults: DEFAULT_OPTIONS, exportDefaults: DEFAULT_EXPORT })
     projects = new Projects([], { file: new JsonFile(join(dir, 'projects.json'), () => {}), emit: (e) => events.push(e), settings, trash: async () => {} })
     videos = new Videos({ settings, log: () => {} })
     proxy = new StreamProxy({ log: () => {} })
@@ -73,7 +74,7 @@ describe.skipIf(process.platform === 'win32')('потоки для плеєра'
     ])
     expect(calls()).toHaveLength(1)
     expect(calls()[0]).toMatch(/--no-playlist .*--dump-json --no-download -- https:\/\/www\.youtube\.com\/watch\?v=dQw4w9WgXcQ$/)
-    expect(video.meta.qualities).toEqual([{ height: 720, fps: 30 }])
+    expect(video.meta.streams).toMatchObject([{ id: '247', height: 720, fps: 30, codec: 'vp9', range: 'SDR' }])
     expect(stream).toMatchObject({ videoFormat: '247', audioFormat: '251', height: 720, durationSec: 2400, hasSound: true })
     // У вікно потрапляє лише локальна адреса.
     expect(JSON.stringify(stream)).not.toContain('googlevideo')

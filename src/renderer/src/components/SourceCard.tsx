@@ -90,7 +90,7 @@ export function SourceCard({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<PlayerError | null>(null)
   const request = useRef(0)
-  const lastRequested = useRef<string | null>(source.meta?.qualities.length ? source.videoId : null)
+  const lastRequested = useRef<string | null>(source.meta?.streams.length ? source.videoId : null)
 
   const videoId = parseYouTubeId(url)
   const invalidUrl = url.trim() !== '' && !videoId

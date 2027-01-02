@@ -1,5 +1,6 @@
 import { t, type TextKey } from '@shared/i18n'
-import type { CookiesBrowser, DownloadOptions, ErrorCode, VideoMeta } from '@shared/types'
+import { parseStreams, type DownloadWish } from '@shared/quality'
+import type { CookiesBrowser, ErrorCode, ProxyQuality, VideoMeta } from '@shared/types'
 
 function commonArgs(cookies: CookiesBrowser, ffmpegPath: string): string[] {
   return [
@@ -20,37 +21,45 @@ export function buildMetaArgs(url: string, cookies: CookiesBrowser, ffmpegPath: 
   return [...commonArgs(cookies, ffmpegPath), '--dump-json', '--no-download', '--', url]
 }
 
-/** Кожен варіант має запасний, тому вибір не падає, якщо SDR або потрібної якості немає. */
-export function buildFormat(options: Pick<DownloadOptions, 'quality' | 'preferSdr' | 'noAudio'>, vertical = false): string {
+export interface FormatContext {
+  vertical: boolean
+  noAudio: boolean
+  toneMapping: boolean
+  /** Потік, обраний зі справжнього списку форматів. Без нього діють лише загальні умови. */
+  streamId?: string
+}
+
+/** Кожен варіант має запасний, тому вибір не падає, якщо YouTube сховав потік між двома запитами. */
+export function buildFormat({ quality, color }: DownloadWish, { vertical, noAudio, toneMapping, streamId }: FormatContext): string {
   // У вертикального 1080×1920 якість задає ширина: обмеження за висотою дало б 608×1080.
-  const limit = options.quality === 'best' ? '' : `[${vertical ? 'width' : 'height'}<=${options.quality}]`
-  const audio = options.noAudio ? '' : '+bestaudio'
-  return [...(options.preferSdr ? [`bestvideo${limit}[dynamic_range=SDR]${audio}`] : []), `bestvideo${limit}${audio}`, 'best'].join('/')
+  const limit = quality === 'best' ? '' : `[${vertical ? 'width' : 'height'}<=${quality}]`
+  const audio = noAudio ? '' : '+bestaudio'
+  const sdr = `bestvideo${limit}[dynamic_range=SDR]${audio}`
+  const any = `bestvideo${limit}${audio}`
+  const exact = streamId ? [...(noAudio ? [] : [`${streamId}${audio}`]), streamId] : []
+  if (color === 'native') return [...exact, sdr, 'best[dynamic_range=SDR]'].join('/')
+  return [...exact, ...(color === 'sdr' && !toneMapping ? [sdr] : []), any, 'best'].join('/')
 }
 
-export interface Section {
-  startMs: number
-  endMs: number
+export interface ChunkDownload {
+  /** null: увесь файл. */
+  section: { startSec: number; endSec: number } | null
+  wish: DownloadWish
+  format: FormatContext
+  cookies: CookiesBrowser
+  ffmpegPath: string
+  tempName: string
+  /** mkv зберігає справжній час кадрів, mp4 відзначає точку початку відрізка. */
+  container: 'mkv' | 'mp4'
 }
 
-const PADDING_MS = 3000
-
-/** Відрізок для завантаження: для точної порізки беремо по 3 секунди запасу з кожного боку. */
-export function downloadSection(clip: Section, precise: boolean, durationSec: number | null): Section {
-  if (!precise) return { startMs: clip.startMs, endMs: clip.endMs }
-  const limit = durationSec === null ? Infinity : Math.max(durationSec * 1000, clip.endMs)
-  return { startMs: Math.max(0, clip.startMs - PADDING_MS), endMs: Math.min(limit, clip.endMs + PADDING_MS) }
-}
+/** Серед рівних за якістю потоків: SDR, потім H.264 і AAC, які обходяться без зайвої роботи. */
+const SORT = { sdr: 'lang,res,fps,hdr:sdr,vcodec:h264,acodec:aac', hdr: 'lang,res,hdr,fps,vcodec:h264,acodec:aac' }
 
 /** Завантаження без перекодування: потоки копіюються як є, різ і конвертація відбуваються потім локально. */
-export function buildDownloadArgs(
-  url: string,
-  section: Section,
-  options: DownloadOptions,
-  context: { ffmpegPath: string; vertical: boolean; tempName: string }
-): string[] {
+export function buildChunkArgs(url: string, { section, wish, format, cookies, ffmpegPath, tempName, container }: ChunkDownload): string[] {
   return [
-    ...commonArgs(options.cookies, context.ffmpegPath),
+    ...commonArgs(cookies, ffmpegPath),
     '--force-overwrites',
     '--newline',
     '--no-mtime',
@@ -58,20 +67,25 @@ export function buildDownloadArgs(
     '5',
     '--fragment-retries',
     '5',
+    '--retry-sleep',
+    'exp=1:20',
     '-f',
-    buildFormat(options, context.vertical),
+    buildFormat(wish, format),
     '-S',
-    // Серед рівних за якістю потоків H.264 і AAC обходяться без перекодування.
-    options.preferSdr ? 'lang,res,fps,vcodec:h264,acodec:aac' : 'lang,res,fps,hdr,acodec:aac',
+    wish.color === 'hdr' ? SORT.hdr : SORT.sdr,
     '--merge-output-format',
-    'mp4',
-    '--download-sections',
-    `*${section.startMs / 1000}-${section.endMs / 1000}`,
-    // MP4 зберігає точку початку відрізка, WebM і MKV зсувають її до ключового кадру.
-    '--downloader-args',
-    'ffmpeg_o:-f mp4',
+    container,
+    ...(section
+      ? [
+          '--download-sections',
+          `*${Number(section.startSec.toFixed(3))}-${Number(section.endSec.toFixed(3))}`,
+          // -copyts лишає у файлі час самого ролика, тож справжній початок видно з ffprobe.
+          '--downloader-args',
+          container === 'mkv' ? 'ffmpeg_o:-copyts -f matroska' : 'ffmpeg_o:-f mp4'
+        ]
+      : []),
     '-o',
-    `${context.tempName}.%(ext)s`,
+    `${tempName}.%(ext)s`,
     '--',
     url
   ]
@@ -93,8 +107,8 @@ export const buildPreviewArgs = (url: string, cookies: CookiesBrowser, ffmpegPat
   url
 ]
 
-/** Тимчасова копія для AI-розбору. res у сортуванні це менша сторона, тож вертикальні відео теж беруться в 480p. */
-export const buildProxyArgs = (url: string, cookies: CookiesBrowser, ffmpegPath: string, name: string): string[] => [
+/** Легка копія для AI-розбору. res у сортуванні це менша сторона, тож вертикальні відео теж беруться в цій якості. */
+export const buildProxyArgs = (url: string, cookies: CookiesBrowser, ffmpegPath: string, name: string, quality: ProxyQuality): string[] => [
   ...commonArgs(cookies, ffmpegPath),
   '--force-overwrites',
   '--newline',
@@ -104,7 +118,8 @@ export const buildProxyArgs = (url: string, cookies: CookiesBrowser, ffmpegPath:
   '-f',
   'bestvideo+bestaudio/best/bestvideo',
   '-S',
-  'res:480,fps:30,vcodec:h264,acodec:aac,lang',
+  // Із 720p можна одразу різати кліпи, тому там важать і 60 fps, і звичайні кольори.
+  quality === '720' ? 'res:720,fps,hdr:sdr,vcodec:h264,acodec:aac,lang' : 'res:480,fps:30,vcodec:h264,acodec:aac,lang',
   '--merge-output-format',
   'mp4',
   '-o',
@@ -154,24 +169,16 @@ export function parseMeta(json: string): VideoMeta {
       .map((raw) => ({ startSec: Number(raw.start_time), endSec: Number(raw.end_time), raw }))
       .filter((r) => Number.isFinite(r.startSec) && Number.isFinite(r.endSec))
   const formats = Array.isArray(data.formats) ? (data.formats as Record<string, unknown>[]) : []
-  // Менша сторона кадру: для вертикального 1080×1920 це 1080.
-  const fpsByHeight = new Map<number, number>()
-  for (const f of formats) {
-    const height = Math.min(Number(f.height) || 0, Number(f.width) || Infinity)
-    if (height > 0 && f.vcodec !== 'none') fpsByHeight.set(height, Math.max(fpsByHeight.get(height) ?? 0, Math.round(Number(f.fps) || 0)))
-  }
-  const qualities = [...fpsByHeight].map(([height, fps]) => ({ height, fps })).sort((a, b) => b.height - a.height)
-  const largest = formats.reduce<{ width: number; height: number }>((best, f) => {
-    const size = { width: Number(f.width) || 0, height: Number(f.height) || 0 }
-    return size.width * size.height > best.width * best.height ? size : best
-  }, { width: 0, height: 0 })
+  const durationSec = typeof data.duration === 'number' ? data.duration : null
+  const { streams, audioBytes } = parseStreams(formats, durationSec)
+  const largest = streams.reduce((best, s) => (s.width * s.height > best.width * best.height ? s : best), { width: 0, height: 0 })
   return {
     title: text('title') || t('Без назви'),
     channel: text('channel') || text('uploader'),
-    durationSec: typeof data.duration === 'number' ? data.duration : null,
+    durationSec,
     thumbnail: text('thumbnail').startsWith('https://') ? text('thumbnail') : null,
-    maxHeight: qualities[0]?.height ?? null,
-    qualities,
+    streams,
+    audioBytes,
     vertical: largest.height > largest.width,
     chapters: ranges('chapters').map(({ startSec, endSec, raw }) => ({ startSec, endSec, title: String(raw.title ?? '') })),
     heatmap: ranges('heatmap').map(({ startSec, endSec, raw }) => ({ startSec, endSec, value: Number(raw.value) || 0 }))

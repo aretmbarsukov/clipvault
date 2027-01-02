@@ -1,14 +1,19 @@
 import { t } from '@shared/i18n'
-import type { DownloadOptions, EncoderId, FrameFormat, MediaInfo } from '@shared/types'
+import type { Tone } from '@shared/quality'
+import type { DownloadOptions, EncoderId, FpsCap, FrameFormat, MediaInfo } from '@shared/types'
 
 export interface Probe {
   media: MediaInfo
   pixelFormat: string
   transfer: string
   fullRange: boolean
-  /** Час першого кадру у файлі: ffmpeg відлічує -ss саме від нього. */
+  /** Час початку файлу: ffmpeg відлічує -ss саме від нього. */
   startMs: number
+  /** Справжня довжина, навіть якщо відлік часу у файлі починається не з нуля. */
   durationMs: number | null
+  /** Початок кожної доріжки за годинником файлу. */
+  videoStartMs: number
+  audioStartMs: number | null
 }
 
 export const buildProbeArgs = (path: string): string[] => [
@@ -37,7 +42,11 @@ export function parseProbe(json: string): Probe | null {
   const pixelFormat = String(video.pix_fmt ?? '')
   const transfer = String(video.color_transfer ?? '')
   const depth = /p(9|10|12|14|16)(?:le|be)?$/.exec(pixelFormat) ?? /^p0(10|12|16)/.exec(pixelFormat)
-  const seconds = (value: unknown): number | null => (Number.isFinite(Number(value ?? NaN)) ? Number(value) : null)
+  const ms = (value: unknown): number | null => (Number.isFinite(Number(value ?? NaN)) ? Number(value) * 1000 : null)
+  const startMs = ms(data.format?.start_time) ?? 0
+  const duration = ms(data.format?.duration)
+  // Matroska записує тривалістю час останнього кадру, а не довжину.
+  const isMatroska = /matroska/.test(String(data.format?.format_name ?? ''))
   return {
     media: {
       width: Number(video.width) || 0,
@@ -51,31 +60,33 @@ export function parseProbe(json: string): Probe | null {
     pixelFormat,
     transfer,
     fullRange: video.color_range === 'pc',
-    startMs: (seconds(data.format?.start_time) ?? 0) * 1000,
-    durationMs: seconds(data.format?.duration) === null ? null : seconds(data.format?.duration)! * 1000
+    startMs,
+    durationMs: duration !== null && isMatroska ? duration - Math.max(0, startMs) : duration,
+    videoStartMs: ms(video.start_time) ?? startMs,
+    audioStartMs: audio ? (ms(audio.start_time) ?? startMs) : null
   }
 }
 
-export type Plan =
-  /** Файл уже підходить, досить його перейменувати. */
-  | { kind: 'rename' }
-  /** Без перекодування відео: підрізка, видалення або заміна звуку. */
-  | { kind: 'copy'; trim: boolean }
-  | { kind: 'encode'; trim: boolean }
+export interface Changes {
+  /** Кліп має іншу роздільну здатність, ніж скачаний шматок. */
+  size: { width: number; height: number } | null
+  fps: string | null
+}
 
-/** Вирішує, чи потрібен прохід ffmpeg. Будь-яке кодування дає H.264 8-bit, тому High 10 не з'являється ніколи. */
-export function planProcessing(probe: Probe, options: DownloadOptions, trim: boolean): Plan {
+/** Копія ріже без перекодування відео. Будь-яке кодування дає H.264 8-bit, тому High 10 не з'являється ніколи. */
+export function planProcessing(probe: Probe, options: DownloadOptions, changes: Changes): 'copy' | 'encode' {
   const { media } = probe
-  const reframe = options.frame !== 'original'
-  const keepOriginal = !reframe && media.hdr !== null && (!options.h264 || (!options.preferSdr && options.keepHdr))
-  const extraAudio = options.noAudio && media.audioCodec !== null
-  // Різ без перекодування можливий лише через список монтажу MP4, зате HDR лишається недоторканим.
-  if (keepOriginal) return trim || extraAudio ? { kind: 'copy', trim } : { kind: 'rename' }
-  if (trim || reframe) return { kind: 'encode', trim }
-  const videoOk = !options.h264 || (media.codec === 'h264' && ['yuv420p', 'yuvj420p'].includes(probe.pixelFormat))
-  if (!videoOk) return { kind: 'encode', trim }
-  const wrongAudio = options.h264 && media.audioCodec !== null && media.audioCodec !== 'aac'
-  return extraAudio || wrongAudio ? { kind: 'copy', trim } : { kind: 'rename' }
+  if (options.frame !== 'original') return 'encode'
+  // Оригінал HDR лишається недоторканим: різ без перекодування тримається на списку монтажу MP4.
+  if (options.color === 'hdr' && media.hdr) return 'copy'
+  const compatible = !options.h264 || (media.codec === 'h264' && ['yuv420p', 'yuvj420p'].includes(probe.pixelFormat))
+  return media.hdr || options.precise || changes.size || changes.fps || !compatible ? 'encode' : 'copy'
+}
+
+/** «До 30 fps» із 60-кадрового джерела: рівно кожен другий кадр. */
+export function reducedFps(fps: number, cap: FpsCap): string | null {
+  if (cap !== '30' || fps <= 31) return null
+  return Math.abs(fps - 59.94) < 0.03 ? '30000/1001' : fps >= 49 && fps <= 51 ? '25' : '30'
 }
 
 /** Опції підібрано так, щоб якість була близькою до libx264 -crf 18. */
@@ -86,8 +97,8 @@ const ENCODER_ARGS: Record<EncoderId, string[]> = {
   // QuickSync приймає кадри лише у nv12. Це те саме 8-бітне 4:2:0, у готовому файлі буде yuv420p.
   qsv: ['-c:v', 'h264_qsv', '-profile:v', 'high', '-pix_fmt', 'nv12', '-preset', 'medium', '-global_quality', '19']
 }
-const AAC_ARGS = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000']
-const BT709_TAGS = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']
+export const AAC_ARGS = ['-c:a', 'aac', '-b:a', '192k', '-ar', '48000']
+export const BT709_TAGS = ['-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709']
 
 /** Короткий справжній запуск енкодера: список `-encoders` нічого не каже про наявність відеокарти. */
 export const buildEncoderTestArgs = (encoder: EncoderId): string[] => [
@@ -104,9 +115,7 @@ export const buildEncoderTestArgs = (encoder: EncoderId): string[] => [
   '-'
 ]
 
-export type ToneMapping = 'none' | 'zscale' | 'plain'
-
-function colorFilters(probe: Probe, mode: ToneMapping): string[] {
+function colorFilters(probe: Probe, mode: Tone): string[] {
   if (mode === 'none') return []
   if (mode === 'plain') return ['scale=out_color_matrix=bt709:out_range=tv', 'format=yuv420p']
   // Вхідні параметри вказано явно: без них zscale зупиняється, якщо файл позначено не повністю.
@@ -121,54 +130,70 @@ function colorFilters(probe: Probe, mode: ToneMapping): string[] {
   ]
 }
 
-/** Вертикальний кадр 1080×1920 для TikTok, Reels і Shorts. */
-const FRAME_FILTERS: Record<FrameFormat, string[]> = {
-  original: [],
-  crop: ["crop=w='min(iw,ih*9/16)':h='min(ih,iw*16/9)'", 'scale=1080:1920:flags=lanczos', 'setsar=1'],
+/** Кадр готового відео. crop обрізає зайве, blur вписує весь кадр на розмитий фон. */
+export interface Canvas {
+  width: number
+  height: number
+  fit: 'crop' | 'blur'
+}
+
+/** Вертикальний кадр окремого кліпу для TikTok, Reels і Shorts. */
+const CLIP_CANVAS = { width: 1080, height: 1920 }
+
+/** Розмір змінюємо до tone mapping: на меншому кадрі він у рази швидший. */
+export function frameFilters(probe: Probe, tone: Tone, canvas: Canvas | null, size: { width: number; height: number } | null): string[] {
+  const color = colorFilters(probe, tone)
+  if (!canvas) return [...(size ? [`scale=${size.width}:${size.height}:flags=lanczos`, 'setsar=1'] : []), ...color]
+  const { width: w, height: h, fit } = canvas
+  if (fit === 'crop') return [`crop=w='min(iw,ih*${w}/${h})':h='min(ih,iw*${h}/${w})'`, `scale=${w}:${h}:flags=lanczos`, 'setsar=1', ...color]
   // Фон розмиваємо в маленькому розмірі: виглядає так само, а рахується в рази швидше.
-  blur: [
-    'split[front][back];[back]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,gblur=sigma=10,scale=1080:1920[blurred];' +
-      '[front]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos[sharp];[blurred][sharp]overlay=(W-w)/2:(H-h)/2',
+  const even = (n: number): number => Math.round(n / 8) * 2
+  const small = `${even(w)}:${even(h)}`
+  return [
+    `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos`,
+    'setsar=1',
+    ...color,
+    `split[front][back];[back]scale=${small}:force_original_aspect_ratio=increase,crop=${small},gblur=sigma=10,scale=${w}:${h}[blurred];[blurred][front]overlay=(W-w)/2:(H-h)/2`,
     'setsar=1'
   ]
 }
 
-function videoFilters({ probe, frame }: ProcessRequest, toneMapping: ToneMapping): string[] {
-  const filters = [...colorFilters(probe, toneMapping), ...FRAME_FILTERS[frame]]
-  return [...(filters.length ? ['-vf', filters.join(',')] : []), ...(toneMapping === 'none' ? [] : BT709_TAGS)]
+function videoFilters({ probe, frame, size, fps }: ProcessRequest, tone: Tone): string[] {
+  const canvas = frame === 'original' ? null : { ...CLIP_CANVAS, fit: frame }
+  const filters = [...(fps ? [`fps=${fps}`] : []), ...frameFilters(probe, tone, canvas, size)]
+  return [...(filters.length ? ['-vf', filters.join(',')] : []), ...(tone === 'none' ? [] : BT709_TAGS)]
 }
 
-export interface ProcessRequest {
+export interface ProcessRequest extends Changes {
   input: string
   output: string
   probe: Probe
-  /** null: обробити файл цілком. */
-  cut: { offsetMs: number; durationMs: number } | null
+  /** Відступ від початку файлу. */
+  cut: { offsetMs: number; durationMs: number }
   noAudio: boolean
   frame: FrameFormat
 }
 
-const PREROLL_MS = 1500
+export const PREROLL_MS = 1500
 const sec = (ms: number): string => (ms / 1000).toFixed(3)
 
 /** Швидкий перехід трохи раніше за потрібне місце, а далі точний відлік по декодованих кадрах. */
-function seekArgs({ cut, input, probe }: ProcessRequest, exact: boolean): string[] {
-  if (!cut) return ['-i', input]
-  const offset = Math.max(0, cut.offsetMs - probe.startMs)
+function seekArgs({ cut, input }: ProcessRequest, exact: boolean): string[] {
+  const offset = Math.max(0, cut.offsetMs)
   const fine = exact ? Math.min(PREROLL_MS, offset) : 0
   return ['-ss', sec(offset - fine), '-i', input, ...(exact ? ['-ss', sec(fine)] : []), '-t', sec(cut.durationMs)]
 }
 
-const HEAD = ['-y', '-hide_banner', '-nostats', '-progress', 'pipe:1']
-const TAIL = ['-movflags', '+faststart']
+export const HEAD = ['-y', '-hide_banner', '-nostats', '-progress', 'pipe:1']
+export const TAIL = ['-movflags', '+faststart']
 const maps = (noAudio: boolean): string[] => ['-map', '0:v:0', ...(noAudio ? ['-an'] : ['-map', '0:a:0?'])]
 
-export function buildEncodeArgs(request: ProcessRequest, encoder: EncoderId, toneMapping: ToneMapping): string[] {
+export function buildEncodeArgs(request: ProcessRequest, encoder: EncoderId, tone: Tone): string[] {
   return [
     ...HEAD,
     ...seekArgs(request, true),
     ...maps(request.noAudio),
-    ...videoFilters(request, toneMapping),
+    ...videoFilters(request, tone),
     ...ENCODER_ARGS[encoder],
     ...(request.noAudio ? [] : AAC_ARGS),
     ...TAIL,
