@@ -18,6 +18,31 @@ export const removeLine = (text: string, line: number): string =>
     .filter((_, index) => index !== line - 1)
     .join('\n')
 
+export const replaceLine = (text: string, line: number, next: string): string =>
+  text
+    .split(/\r\n|\r|\n/)
+    .map((current, index) => (index === line - 1 ? next : current))
+    .join('\n')
+
+/** Мітка стає частиною імені файлу, тож заборонені у Windows символи прибираємо одразу. */
+export const cleanLabelInput = (label: string): string =>
+  label
+    // eslint-disable-next-line no-control-regex
+    .replace(/[<>:"/\\|?*\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60)
+    .trim()
+
+/** Текст проблеми або null, якщо відрізок можна додати. except: відрізок, який зараз редагують. */
+export function rangeProblem(startMs: number | null, endMs: number | null, durationSec: number | null, segments: Segment[], except?: string): string | null {
+  if (startMs === null || endMs === null) return t('Спершу задайте початок і кінець')
+  if (endMs <= startMs) return t('Кінець має бути пізніше за початок')
+  if (startMs < 0 || (durationSec !== null && endMs > durationSec * 1000 + 1000)) return t('Відрізок виходить за межі відео')
+  if (segments.some((s) => s.startMs === startMs && s.endMs === endMs && s.id !== except)) return t('Такий відрізок уже є')
+  return null
+}
+
 /** Коментар над відрізком переїжджає разом із ним. */
 export function sortTimecodes(text: string): string {
   const segments = new Map(parseTimecodes(text).segments.map((s) => [s.line, s]))

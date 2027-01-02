@@ -1,3 +1,5 @@
+import type { CodecSupport } from './codecs'
+
 export type Quality = '2160' | '1440' | '1080' | 'best'
 export type CookiesBrowser = 'none' | 'chrome' | 'edge' | 'firefox'
 export type ProjectStatus = 'active' | 'done' | 'cleaned'
@@ -7,6 +9,14 @@ export type FrameFormat = 'original' | 'crop' | 'blur'
 export type EncoderId = 'cpu' | 'nvenc' | 'amf' | 'qsv'
 export type EncoderChoice = 'auto' | EncoderId
 export type DeleteMode = 'trash' | 'permanent'
+/** Якість перегляду в плеєрі. На завантаження не впливає. */
+export type PreviewQuality = '360' | '480' | '720' | '1080'
+/** Як відмічати моменти: у плеєрі чи старим текстовим полем. */
+export type MarkMode = 'player' | 'text'
+/** auth: потрібен вхід (cookies); gone: відео приватне чи видалене; format: у цій збірці нічого відтворити. */
+export type ErrorCode = 'auth' | 'ytdlp' | 'deno' | 'gone' | 'network' | 'format'
+/** Чому YouTube не віддав потік: expired означає, що підписана адреса більше не діє. */
+export type StreamFailure = 'expired' | 'network'
 
 export interface DownloadOptions {
   quality: Quality
@@ -33,6 +43,8 @@ export interface Settings {
   ytDlpPath: string
   ffmpegPath: string
   encoder: EncoderChoice
+  markMode: MarkMode
+  previewQuality: PreviewQuality
   defaults: DownloadOptions
 }
 
@@ -63,6 +75,8 @@ export interface Clip {
   colorWarning: boolean
   /** Файл є, але рядка в списку таймкодів уже немає. */
   orphan: boolean
+  /** Позначено для «Скачати обрані». */
+  selected: boolean
 }
 
 export interface VideoChapter {
@@ -108,6 +122,8 @@ export interface FolderStats {
 export interface Project {
   id: string
   name: string
+  /** Назву ще не змінювали вручну, тож її замінить назва відео. */
+  autoName: boolean
   folder: string
   /** false, якщо папку вказав користувач: таку папку застосунок ніколи не видаляє. */
   ownsFolder: boolean
@@ -177,6 +193,31 @@ export interface AppSnapshot {
   notice: string | null
 }
 
+export interface StreamRequest {
+  /** Плеєр, який просить потік. Новий запит того самого плеєра скасовує попередній. */
+  playerId: string
+  projectId: string
+  sourceId: string
+  quality: PreviewQuality
+  support: CodecSupport
+  /** Формати, які вже не вдалося відтворити. */
+  exclude: string[]
+  /** Старі адреси протухли: потрібні нові. */
+  refresh: boolean
+}
+
+export interface StreamInfo {
+  videoUrl: string
+  /** null, якщо звук уже у відеопотоці або його немає. */
+  audioUrl: string | null
+  videoFormat: string
+  audioFormat: string | null
+  height: number
+  fps: number
+  hasSound: boolean
+  durationSec: number | null
+}
+
 export interface LogLine {
   text: string
   /** Рядок прогресу: замінює попередній рядок прогресу, а не додається. */
@@ -211,6 +252,18 @@ export const QUALITIES: { value: Quality; label: string }[] = [
   { value: '1440', label: '2K (1440p)' },
   { value: '1080', label: 'Full HD (1080p)' },
   { value: 'best', label: 'Найкраща' }
+]
+
+export const PREVIEW_QUALITIES: { value: PreviewQuality; label: string }[] = [
+  { value: '360', label: '360p' },
+  { value: '480', label: '480p' },
+  { value: '720', label: '720p' },
+  { value: '1080', label: '1080p' }
+]
+
+export const MARK_MODES: { value: MarkMode; label: string }[] = [
+  { value: 'player', label: 'У плеєрі' },
+  { value: 'text', label: 'Текстом' }
 ]
 
 export const COOKIES: { value: CookiesBrowser; label: string }[] = [

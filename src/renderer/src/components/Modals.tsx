@@ -1,6 +1,6 @@
 import { t, translate } from '@shared/i18n'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { ENCODER_LABELS, ENCODERS, LANGUAGES, type CleanupPreview, type DeleteMode, type Environment, type Settings } from '@shared/types'
+import { ENCODER_LABELS, ENCODERS, LANGUAGES, MARK_MODES, PREVIEW_QUALITIES, type CleanupPreview, type DeleteMode, type Environment, type Settings } from '@shared/types'
 import { shiftTimecodes } from '@shared/timecode-tools'
 import { CHANGELOG } from '../changelog'
 import { api } from '../lib/api'
@@ -8,7 +8,6 @@ import { allClips, errorText, files, formatBytes } from '../lib/format'
 import { checkEnvironment, closeModal, editTimecodes, openModal, selectProject, toast, updateSettings, useStore, type ModalState } from '../store'
 import { EnvironmentList } from './Environment'
 import { ClipModal } from './ClipModal'
-import { MarkerModal } from './MarkerModal'
 import { OptionsForm } from './Options'
 import { Button, FolderField, Modal, Select } from './ui'
 
@@ -273,6 +272,24 @@ function SettingsModal(): ReactNode {
         />
       </div>
 
+      <h3 className="mt-7 mb-3 font-medium">{t('Перегляд і розмітка')}</h3>
+      <div className="grid grid-cols-2 gap-4">
+        <Select
+          label={t('Як відмічати моменти')}
+          value={draft.markMode}
+          options={MARK_MODES}
+          hint={t('Обидва способи працюють з одним списком, перемкнути можна й біля відео.')}
+          onChange={(markMode) => patch({ markMode })}
+        />
+        <Select
+          label={t('Якість перегляду')}
+          value={draft.previewQuality}
+          options={PREVIEW_QUALITIES}
+          hint={t('Лише для плеєра. Кліпи качаються у вибраній для них якості.')}
+          onChange={(previewQuality) => patch({ previewQuality })}
+        />
+      </div>
+
       <h3 className="mt-7 mb-3 font-medium">{t('Кодування відео')}</h3>
       <Select
         label={t('Енкодер H.264')}
@@ -439,8 +456,6 @@ export function Modals(): ReactNode {
       return <CleanupModal {...modal} />
     case 'deleteProject':
       return <DeleteProjectModal projectId={modal.projectId} />
-    case 'marker':
-      return <MarkerModal {...modal} />
     case 'clip':
       return <ClipModal key={modal.clipId} {...modal} />
     case 'shift':

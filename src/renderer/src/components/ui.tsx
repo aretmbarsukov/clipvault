@@ -236,6 +236,19 @@ export function Toggle({
   )
 }
 
+export function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }): ReactNode {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      title={label}
+      checked={checked}
+      onChange={(event) => onChange(event.target.checked)}
+      className="size-3.5 shrink-0 cursor-pointer accent-[#fafafa]"
+    />
+  )
+}
+
 export function CopyButton({ text, label = t('Копіювати') }: { text: string; label?: string }): ReactNode {
   const [copied, setCopied] = useState(false)
   useEffect(() => {

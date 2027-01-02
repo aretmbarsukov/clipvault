@@ -73,7 +73,7 @@ describe('JsonFile', () => {
 })
 
 describe('Projects', () => {
-  const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: '', ffmpegPath: '', encoder: 'auto', defaults: DEFAULT_OPTIONS })
+  const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: '', ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', defaults: DEFAULT_OPTIONS })
   const trashed: string[] = []
   const make = (): Projects => {
     const file = new JsonFile<unknown>(join(dir, 'projects.json'), fail, 5)

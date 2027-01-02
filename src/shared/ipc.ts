@@ -6,10 +6,14 @@ import type {
   DiskInfo,
   DownloadOptions,
   Environment,
+  ErrorCode,
   Project,
   ProjectStatus,
   Quality,
-  Settings
+  Settings,
+  StreamFailure,
+  StreamInfo,
+  StreamRequest
 } from './types'
 
 /** Єдиний контракт між main і renderer. Preload і main типізуються звідси. */
@@ -26,6 +30,8 @@ export interface ClipVaultApi {
   copyText(text: string): void
 
   createProject(input: { name: string; note: string; folder: string | null }): Project
+  /** Створює проєкт одразу з відео. Назву візьме з YouTube, щойно та стане відома. */
+  quickStart(url: string): { projectId: string; sourceId: string }
   updateProject(id: string, patch: { name?: string; note?: string; status?: ProjectStatus }): void
   updateOptions(id: string, patch: Partial<DownloadOptions>): void
   duplicateProject(id: string): Project
@@ -36,12 +42,21 @@ export interface ClipVaultApi {
   addSource(projectId: string, url: string): void
   updateSource(projectId: string, sourceId: string, patch: { url?: string; timecodes?: string }): void
   removeSource(projectId: string, sourceId: string): void
-  fetchMeta(projectId: string, sourceId: string): void
+  /** fresh: запитати YouTube знову, навіть якщо дані щойно отримано. */
+  fetchMeta(projectId: string, sourceId: string, fresh?: boolean): void
+  cancelMeta(sourceId: string): void
+  /** Прямі потоки YouTube через локальний проксі. */
+  resolveStream(request: StreamRequest): StreamInfo
+  /** Чому потік перестав іти: сам плеєр код відповіді сервера не бачить. */
+  checkStream(playerId: string): StreamFailure | null
+  releaseStream(playerId: string): void
   /** Завантажує легку копію відео для розмітки. Завершується, коли її можна відтворювати. */
   preparePreview(projectId: string, sourceId: string): void
   cancelPreview(): void
   downloadAudio(projectId: string, sourceId: string): void
 
+  selectClips(projectId: string, clips: { sourceId: string; clipId: string }[], selected: boolean): void
+  /** Качає позначені кліпи: лише ті, яких ще немає, або всі. */
   startDownloads(projectId: string, mode: 'missing' | 'all'): number
   /** Без quality діє якість із налаштувань проєкту. */
   retryClip(projectId: string, sourceId: string, clipId: string, quality?: Quality): void
@@ -74,6 +89,7 @@ const channelMap: Record<Channel, true> = {
   pickExecutable: true,
   copyText: true,
   createProject: true,
+  quickStart: true,
   updateProject: true,
   updateOptions: true,
   duplicateProject: true,
@@ -84,9 +100,14 @@ const channelMap: Record<Channel, true> = {
   updateSource: true,
   removeSource: true,
   fetchMeta: true,
+  cancelMeta: true,
+  resolveStream: true,
+  checkStream: true,
+  releaseStream: true,
   preparePreview: true,
   cancelPreview: true,
   downloadAudio: true,
+  selectClips: true,
   startDownloads: true,
   retryClip: true,
   stopDownloads: true,
@@ -106,7 +127,7 @@ export const CHANNEL_PREFIX = 'clipvault:'
 export const EVENT_CHANNEL = 'clipvault:event'
 
 /** Помилки передаються як дані: Electron інакше додає до тексту технічний префікс. */
-export type Result<T> = { ok: true; data: T } | { ok: false; error: string }
+export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: ErrorCode }
 
 export type ApiHandlers = {
   [K in Channel]: (

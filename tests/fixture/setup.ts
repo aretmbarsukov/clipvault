@@ -15,6 +15,8 @@ export interface Fixture {
   server: Server
   /** Обмежує швидкість сервера, щоб устигнути зупинити завантаження. */
   setSlow(slow: boolean): void
+  /** Сервер відповідає цим статусом замість даних, як YouTube на протухлу адресу. */
+  setStatus(status: number | null): void
 }
 
 /**
@@ -41,7 +43,9 @@ export async function createFixture(dir: string, ytDlp: string): Promise<Fixture
   ])
 
   let slow = false
+  let status: number | null = null
   const server = createServer((request, response) => {
+    if (status) return void response.writeHead(status).end()
     const path = join(dir, (request.url ?? '').replace(/[^\w.]/g, ''))
     const { size } = statSync(path)
     const range = /bytes=(\d+)-(\d*)/.exec(request.headers.range ?? '')
@@ -104,7 +108,7 @@ export async function createFixture(dir: string, ytDlp: string): Promise<Fixture
     )
     chmodSync(command[scenario], 0o755)
   }
-  return { command, server, setSlow: (value) => (slow = value) }
+  return { command, server, setSlow: (value) => (slow = value), setStatus: (value) => (status = value) }
 }
 
 /** Номери першого й останнього кадрів, їхня кількість і час першого біпу в секундах. */

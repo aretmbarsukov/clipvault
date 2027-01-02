@@ -2,21 +2,20 @@ import { t } from '@shared/i18n'
 import { statfs, stat } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { app, clipboard, dialog, shell, type BrowserWindow } from 'electron'
-import { watchUrl } from '@shared/youtube'
 import type { ApiHandlers } from '@shared/ipc'
 import { QUALITIES, type DeleteMode, type LogLine, type ProjectStatus, type Settings } from '@shared/types'
 import { clipPath } from './folders'
-import { run } from './services/process'
 import type { ClipRef, Projects } from './projects'
 import type { ClipRequest } from './queue'
 import type { DownloadQueue } from './queue'
 import type { Previews } from './previews'
-import { toSettings } from './sanitize'
+import { toSettings, toStreamRequest } from './sanitize'
+import type { Streams } from './streams'
 import type { Tasks } from './tasks'
 import type { Capabilities } from './services/capabilities'
 import type { Updater } from './updater'
-import { checkEnvironment, validateExecutable, ytDlpCommand } from './tools'
-import { buildMetaArgs, explainError, parseMeta } from './services/ytdlp'
+import { checkEnvironment, validateExecutable } from './tools'
+import type { Videos } from './videos'
 
 interface Deps {
   projects: Projects
@@ -25,6 +24,8 @@ interface Deps {
   updater: Updater
   tasks: Tasks
   previews: Previews
+  videos: Videos
+  streams: Streams
   /** Завершує процеси й зберігає дані перед виходом. */
   prepareQuit: () => Promise<void>
   window: () => BrowserWindow | null
@@ -41,7 +42,8 @@ const mode = (value: unknown): DeleteMode => (value === 'permanent' ? 'permanent
 const statuses: ProjectStatus[] = ['active', 'done', 'cleaned']
 
 export function createHandlers(deps: Deps): ApiHandlers {
-  const { projects, queue, settings, tasks, previews } = deps
+  const { projects, queue, settings, tasks, previews, videos, streams } = deps
+  const metaRequests = new Map<string, AbortController>()
 
   const requireNoTask = (projectId: string): void => {
     if (tasks.isBusy(projectId)) throw new Error(t('Спершу дочекайтеся: {0}', tasks.state()?.label.toLowerCase()))
@@ -128,6 +130,11 @@ export function createHandlers(deps: Deps): ApiHandlers {
     createProject: (input) =>
       projects.create({ name: text(input.name), note: text(input.note), folder: input.folder ? text(input.folder) : null }),
 
+    async quickStart(url) {
+      const project = await projects.quickStart(text(url))
+      return { projectId: project.id, sourceId: project.sources[0]!.id }
+    },
+
     updateProject(id, patch) {
       if (patch.status !== undefined && !statuses.includes(patch.status)) throw new Error(t('Невідомий статус'))
       projects.update(id, patch)
@@ -150,33 +157,35 @@ export function createHandlers(deps: Deps): ApiHandlers {
     },
 
     addSource: (projectId, url) => projects.addSource(projectId, text(url)),
-    updateSource: (projectId, sourceId, patch) => projects.updateSource(projectId, sourceId, patch),
+    updateSource(projectId, sourceId, patch) {
+      projects.updateSource(projectId, sourceId, patch)
+      // Дані про попереднє відео вже не потрібні, тож і процес теж.
+      if (patch.url !== undefined) metaRequests.get(sourceId)?.abort()
+    },
 
     async removeSource(projectId, sourceId) {
       requireIdle(projectId)
+      metaRequests.get(sourceId)?.abort()
       await projects.removeSource(projectId, sourceId)
     },
 
-    async fetchMeta(projectId, sourceId) {
-      const project = projects.get(projectId)
+    async fetchMeta(projectId, sourceId, fresh) {
       const videoId = videoIdOf(projectId, sourceId)
-      const current = settings.get()
-      const args = buildMetaArgs(watchUrl(videoId), project.options.cookies, current.ffmpegPath)
-      let result
+      metaRequests.get(sourceId)?.abort()
+      const controller = new AbortController()
+      metaRequests.set(sourceId, controller)
       try {
-        result = await run(ytDlpCommand(current), args, {
-          captureStdout: true,
-          stallMs: 90_000,
-          onLine: (line) => deps.log({ text: line, transient: false })
-        }).result
-      } catch (error) {
-        const missing = (error as NodeJS.ErrnoException).code === 'ENOENT'
-        throw new Error(missing ? t('Не знайдено yt-dlp. Відкрийте «Налаштування», щоб встановити його') : (error as Error).message)
+        const { meta } = await videos.get(videoId, projects.get(projectId).options.cookies, { signal: controller.signal, newerThan: fresh ? Date.now() : 0 })
+        projects.setMeta(projectId, sourceId, videoId, meta)
+      } finally {
+        if (metaRequests.get(sourceId) === controller) metaRequests.delete(sourceId)
       }
-      if (result.stalled) throw new Error(t('YouTube не відповідає. Спробуйте ще раз'))
-      if (result.code !== 0) throw new Error(explainError(result.lines).message)
-      projects.setMeta(projectId, sourceId, videoId, parseMeta(result.stdout))
     },
+    cancelMeta: (sourceId) => metaRequests.get(sourceId)?.abort(),
+
+    resolveStream: (request) => streams.resolve(toStreamRequest(request)),
+    checkStream: (playerId) => streams.failure(text(playerId)),
+    releaseStream: (playerId) => streams.release(text(playerId)),
 
     preparePreview: (projectId, sourceId) =>
       previews.prepare(videoIdOf(projectId, sourceId), projects.get(projectId).options.cookies),
@@ -199,13 +208,15 @@ export function createHandlers(deps: Deps): ApiHandlers {
       deps.window()?.webContents.startDrag({ file: files[0], files, icon })
     },
 
+    selectClips: (projectId, clips, selected) => projects.selectClips(projectId, clips, selected === true),
+
     async startDownloads(projectId, startMode) {
       await projects.rescan(projectId)
       const refs = projects
         .get(projectId)
         .sources.filter((s) => s.videoId)
         .flatMap((s) =>
-          s.clips.filter((c) => !c.orphan && (startMode === 'all' || !c.fileName)).map((c) => ({ sourceId: s.id, clipId: c.id }))
+          s.clips.filter((c) => !c.orphan && c.selected && (startMode === 'all' || !c.fileName)).map((c) => ({ sourceId: s.id, clipId: c.id }))
         )
       return start(projectId, refs)
     },

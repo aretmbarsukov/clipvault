@@ -43,7 +43,7 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
   async function setup(name: string, scenario: Scenario, { options = {}, timecodes = '0:11.5-0:16.5 entry drift', capabilities = new Capabilities(), ytDlpPath = fixture.command[scenario] }: Setup = {}) {
     const events: AppEvent[] = []
     const logs: string[] = []
-    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath, ffmpegPath: '', encoder: 'auto', defaults: DEFAULT_OPTIONS })
+    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', defaults: DEFAULT_OPTIONS })
     const projects = new Projects([], {
       file: new JsonFile<unknown>(join(dir, `${name}.json`), () => {}, 5),
       emit: (event) => events.push(event),

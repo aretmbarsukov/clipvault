@@ -2,8 +2,8 @@ import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rm, rmdir } from 'node:fs/promises'
-import { join, parse, resolve } from 'node:path'
-import { parseYouTubeId } from '@shared/youtube'
+import { dirname, join, parse, resolve } from 'node:path'
+import { parseYouTubeId, watchUrl } from '@shared/youtube'
 import type {
   AppEvent,
   CleanupPreview,
@@ -102,7 +102,17 @@ export class Projects {
   async create(input: { name: string; note: string; folder: string | null }): Promise<Project> {
     const name = input.name.trim().slice(0, 120) || t('Новий проєкт')
     const { folder, ownsFolder } = await this.prepareFolder(name, input.folder)
-    return this.insert({ name, note: input.note.trim(), folder, ownsFolder, options: this.deps.settings().defaults, sources: [newSource()] })
+    return this.insert({ name, autoName: false, note: input.note.trim(), folder, ownsFolder, options: this.deps.settings().defaults, sources: [newSource()] })
+  }
+
+  /** Поки назва відео невідома, проєкт і папка названі його номером. */
+  async quickStart(url: string): Promise<Project> {
+    const videoId = parseYouTubeId(url)
+    if (!videoId) throw new Error(t('Це не схоже на посилання на відео YouTube'))
+    const name = `YouTube ${videoId}`
+    const { folder, ownsFolder } = await this.prepareFolder(name, null)
+    const source = { ...newSource(), url: watchUrl(videoId), videoId }
+    return this.insert({ name, autoName: true, note: '', folder, ownsFolder, options: this.deps.settings().defaults, sources: [source] })
   }
 
   async duplicate(id: string): Promise<Project> {
@@ -110,10 +120,10 @@ export class Projects {
     const name = t('{0} (копія)', original.name)
     const { folder, ownsFolder } = await this.prepareFolder(name, null)
     const sources = original.sources.map((s) => syncClips({ ...s, id: randomUUID(), clips: [] }))
-    return this.insert({ name, note: original.note, folder, ownsFolder, options: original.options, sources })
+    return this.insert({ name, autoName: false, note: original.note, folder, ownsFolder, options: original.options, sources })
   }
 
-  private insert(fields: Pick<Project, 'name' | 'note' | 'folder' | 'ownsFolder' | 'options' | 'sources'>): Project {
+  private insert(fields: Pick<Project, 'name' | 'autoName' | 'note' | 'folder' | 'ownsFolder' | 'options' | 'sources'>): Project {
     const now = new Date().toISOString()
     const project: Project = {
       ...fields,
@@ -164,7 +174,7 @@ export class Projects {
   update(id: string, patch: { name?: string; note?: string; status?: ProjectStatus }): void {
     const name = patch.name?.trim().slice(0, 120)
     this.change(id, () => ({
-      ...(name ? { name } : {}),
+      ...(name ? { name, autoName: false } : {}),
       ...(patch.note === undefined ? {} : { note: patch.note.slice(0, 500) }),
       ...(patch.status === undefined ? {} : { status: patch.status })
     }))
@@ -200,6 +210,36 @@ export class Projects {
     // Поки дані завантажувалися, посилання могли змінити.
     if (source?.videoId !== videoId) return
     this.changeSource(projectId, sourceId, (s) => syncClips({ ...s, meta }), false)
+    if (this.get(projectId).autoName && meta.title) void this.applyAutoName(projectId, meta.title.trim().slice(0, 120)).catch(() => {})
+  }
+
+  /** Папку перейменовує, лише доки вона порожня: шляхи до файлів не мають змінюватися. */
+  private async applyAutoName(id: string, name: string): Promise<void> {
+    const project = this.get(id)
+    this.change(id, () => ({ name, autoName: false }), false)
+    const unused = project.sources.every((s) => s.clips.every((c) => c.status === 'idle' && !c.fileName))
+    const inRoot = samePath(dirname(project.folder), this.deps.settings().rootDir)
+    if (!project.ownsFolder || !inRoot || !unused || (await readdir(project.folder)).length) return
+    const { folder } = await this.prepareFolder(name, null)
+    const busy = this.get(id).sources.some((s) => s.clips.some((c) => c.status !== 'idle'))
+    // rmdir відмовиться, якщо в папці вже щось з'явилося, тоді лишаємо стару.
+    const freed = !busy && (await rmdir(project.folder).then(() => true, () => false))
+    if (freed) this.change(id, () => ({ folder }), false)
+    else await rmdir(folder).catch(() => {})
+  }
+
+  selectClips(projectId: string, refs: ClipRef[], selected: boolean): void {
+    const keys = new Set(refs.map((r) => `${r.sourceId}/${r.clipId}`))
+    this.change(
+      projectId,
+      (p) => ({
+        sources: p.sources.map((s) => ({
+          ...s,
+          clips: s.clips.map((c) => (keys.has(`${s.id}/${c.id}`) && c.selected !== selected ? { ...c, selected } : c))
+        }))
+      }),
+      false
+    )
   }
 
   async removeSource(projectId: string, sourceId: string): Promise<void> {

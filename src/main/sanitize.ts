@@ -1,7 +1,8 @@
 import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
+import { CODEC_MIME, type CodecSupport } from '@shared/codecs'
 import { parseTimecodes } from '@shared/timecodes'
-import { DEFAULT_OPTIONS, type Clip, type DownloadOptions, type MediaInfo, type Project, type Settings, type Source, type VideoMeta } from '@shared/types'
+import { DEFAULT_OPTIONS, type Clip, type DownloadOptions, type MediaInfo, type Project, type Settings, type Source, type StreamRequest, type VideoMeta } from '@shared/types'
 
 type Raw = Record<string, unknown>
 
@@ -37,6 +38,8 @@ export function toSettings(value: unknown, base: Settings): Settings {
     ytDlpPath: str(raw.ytDlpPath, base.ytDlpPath).trim(),
     ffmpegPath: str(raw.ffmpegPath, base.ffmpegPath).trim(),
     encoder: oneOf(raw.encoder, ['auto', 'cpu', 'amf', 'nvenc', 'qsv'], base.encoder),
+    markMode: oneOf(raw.markMode, ['player', 'text'], base.markMode),
+    previewQuality: oneOf(raw.previewQuality, ['360', '480', '720', '1080'], base.previewQuality),
     defaults: toOptions(raw.defaults, base.defaults)
   }
 }
@@ -85,7 +88,8 @@ function toClip(raw: Raw): Clip {
     error: !fileName && status === 'error' ? str(raw.error) || null : null,
     media: toMedia(raw.media),
     colorWarning: bool(raw.colorWarning, false),
-    orphan: bool(raw.orphan, false)
+    orphan: bool(raw.orphan, false),
+    selected: bool(raw.selected, true)
   }
 }
 
@@ -108,6 +112,7 @@ export function toProjects(value: unknown): Project[] {
     .map((p) => ({
       id: str(p.id),
       name: str(p.name) || t('Без назви'),
+      autoName: bool(p.autoName, false),
       folder: str(p.folder),
       ownsFolder: bool(p.ownsFolder, false),
       status: oneOf(p.status, ['active', 'done', 'cleaned'], 'active'),
@@ -122,6 +127,20 @@ export function toProjects(value: unknown): Project[] {
 
 const isBusy = (clip: Clip): boolean => ['queued', 'downloading', 'converting', 'checking'].includes(clip.status)
 
+export function toStreamRequest(value: unknown): StreamRequest {
+  const raw = isObject(value) ? value : {}
+  const support = isObject(raw.support) ? raw.support : {}
+  return {
+    playerId: str(raw.playerId),
+    projectId: str(raw.projectId),
+    sourceId: str(raw.sourceId),
+    quality: oneOf(raw.quality, ['360', '480', '720', '1080'], '720'),
+    support: Object.fromEntries(Object.keys(CODEC_MIME).map((key) => [key, support[key] === true])) as CodecSupport,
+    exclude: Array.isArray(raw.exclude) ? raw.exclude.filter((id) => typeof id === 'string') : [],
+    refresh: raw.refresh === true
+  }
+}
+
 /** Узгоджує кліпи з текстом таймкодів, зберігаючи стан і файли тих, що вже є. */
 export function syncClips(source: Source): Source {
   const { segments } = parseTimecodes(source.timecodes, source.meta?.durationSec ?? null)
@@ -130,7 +149,7 @@ export function syncClips(source: Source): Source {
     const clip = existing.get(segment.id)
     existing.delete(segment.id)
     return {
-      ...(clip ?? { status: 'idle' as const, fileName: null, sizeBytes: 0, error: null, media: null, colorWarning: false }),
+      ...(clip ?? { status: 'idle' as const, fileName: null, sizeBytes: 0, error: null, media: null, colorWarning: false, selected: true }),
       id: segment.id,
       startMs: segment.startMs,
       endMs: segment.endMs,

@@ -17,7 +17,6 @@ export type ModalState =
   | { type: 'settings' }
   | { type: 'cleanup'; projectIds: string[]; bulk: boolean }
   | { type: 'deleteProject'; projectId: string }
-  | { type: 'marker'; projectId: string; sourceId: string }
   | { type: 'clip'; projectId: string; sourceId: string; clipId: string }
   | { type: 'shift'; projectId: string; sourceId: string }
   | { type: 'whatsNew' }
@@ -41,6 +40,8 @@ interface State {
   update: UpdateState | null
   task: TaskState | null
   preview: { videoId: string; percent: number } | null
+  /** Плеєр відкрито щонайбільше для одного відео, щоб звук не змішувався. */
+  player: { sourceId: string; autoplay: boolean } | null
   /** Збільшується, коли таймкоди змінив інструмент, а не набір у полі: поле тоді перечитує текст. */
   timecodeRevision: Record<string, number>
   checking: boolean
@@ -63,6 +64,7 @@ export const useStore = create<State>(() => ({
   update: null,
   task: null,
   preview: null,
+  player: null,
   timecodeRevision: {},
   checking: false,
   modal: null,
@@ -102,8 +104,19 @@ export const closeModal = (): void => set({ modal: null })
 export const clearLogs = (): void => set({ logs: [] })
 
 export function selectProject(id: string): void {
-  set({ selectedId: id })
+  set((s) => (s.selectedId === id ? {} : { selectedId: id, player: null }))
   void api.rescanProject(id).catch(() => {})
+}
+
+export const openPlayer = (sourceId: string): void => set({ player: { sourceId, autoplay: true } })
+
+/** Посилання стає проєктом, і відео одразу відкривається у плеєрі. */
+export function quickStart(url: string): Promise<boolean> {
+  return attempt(async () => {
+    const { projectId, sourceId } = await api.quickStart(url)
+    selectProject(projectId)
+    openPlayer(sourceId)
+  })
 }
 
 export async function checkEnvironment(): Promise<void> {
@@ -133,8 +146,9 @@ export function editTimecodes(projectId: string, source: Source, edit: (text: st
 export async function addLinks(text: string): Promise<void> {
   const ids = [...new Set(text.split(/\s+/).map(parseYouTubeId).filter((id) => id !== null))].slice(0, 10)
   if (!ids.length) return
+  if (!get().selectedId && !(await quickStart(watchUrl(ids.shift()!)))) return
   const { selectedId } = get()
-  if (!selectedId) return toast(t('Спершу створіть проєкт, а потім вставте посилання'), 'info')
+  if (!ids.length || !selectedId) return
   await attempt(async () => {
     for (const id of ids) await api.addSource(selectedId, watchUrl(id))
   }, ids.length === 1 ? t('Відео додано') : t('Додано відео: {0}', ids.length))

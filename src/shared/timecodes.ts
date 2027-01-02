@@ -79,6 +79,13 @@ export function formatTime(ms: number): string {
   return h ? `${h}:${tail}` : tail
 }
 
+/** Годинник плеєра сталої ширини: 754.52 → «00:12:34.5» */
+export function formatClock(seconds: number): string {
+  const tenths = Math.floor(Math.max(0, seconds) * 10 + 1e-6)
+  const { h, m, s } = split(tenths * 100)
+  return `${pad(h)}:${pad(m)}:${pad(s)}.${tenths % 10}`
+}
+
 /** Той самий час для імені файлу: 133000 → «02.13», 3723500 → «1.02.03,5» */
 export function fileTime(ms: number): string {
   return formatTime(ms).replace('.', ',').replaceAll(':', '.')

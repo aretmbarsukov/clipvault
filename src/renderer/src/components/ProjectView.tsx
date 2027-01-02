@@ -1,10 +1,10 @@
-import { t } from '@shared/i18n'
+import { t, translate } from '@shared/i18n'
 import { ChevronDown, ChevronRight, CopyPlus, Download, Ellipsis, FolderOpen, Pencil, Plus, RotateCw, Square, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { formatTime, parseTimecodes } from '@shared/timecodes'
-import type { Project, ProjectStatus } from '@shared/types'
+import { QUALITIES, type DownloadOptions, type Project, type ProjectStatus, type Quality } from '@shared/types'
 import { api } from '../lib/api'
-import { allClips, clipsCount, files, formatBytes, formatDate, formatDateTime, segmentsCount, STATUS } from '../lib/format'
+import { allClips, clipsCount, files, formatBytes, formatDate, formatDateTime, STATUS } from '../lib/format'
 import { attempt, openModal, selectProject, startDownloads, useStore } from '../store'
 import { ClipList } from './ClipList'
 import { describeOptions, OptionsForm } from './Options'
@@ -165,71 +165,117 @@ function OptionsSection({ project, busy }: { project: Project; busy: boolean }):
   )
 }
 
+const COMPACT = 'field h-7 w-auto cursor-pointer py-0 pr-1.5 pl-2 text-xs disabled:opacity-50'
+
+/** Найчастіші налаштування завжди під рукою. Решта лишається в «Налаштуваннях завантаження». */
+function QuickOptions({ project, disabled }: { project: Project; disabled: boolean }): ReactNode {
+  const { options } = project
+  const change = (patch: Partial<DownloadOptions>): void => void attempt(() => api.updateOptions(project.id, patch))
+  const ranges = [
+    { label: 'SDR', active: options.preferSdr, hint: t('Для Windows, CapCut і TikTok'), patch: { preferSdr: true } },
+    { label: t('HDR (оригінал)'), active: !options.preferSdr, hint: t('Для монтажу в DaVinci, якщо у відео є HDR'), patch: { preferSdr: false, keepHdr: true } }
+  ]
+  const toggles = [
+    { label: t('Без звуку'), active: options.noAudio, patch: { noAudio: !options.noAudio } },
+    { label: t('Точна порізка'), active: options.precise, patch: { precise: !options.precise } }
+  ]
+  const button = (active: boolean): string =>
+    `h-6 rounded px-2 text-xs transition-colors disabled:opacity-50 ${active ? 'bg-hover text-fg' : 'text-muted enabled:hover:text-fg'}`
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select
+        value={options.quality}
+        disabled={disabled}
+        aria-label={t('Якість завантаження')}
+        title={t('Якість завантаження')}
+        className={COMPACT}
+        onChange={(event) => {
+          change({ quality: event.target.value as Quality })
+          event.target.blur()
+        }}
+      >
+        {QUALITIES.map(({ value, label }) => (
+          <option key={value} value={value} className="bg-raised">{translate(label)}</option>
+        ))}
+      </select>
+      <div role="group" aria-label={t('Кольори')} className="border-line flex rounded-md border p-px">
+        {ranges.map(({ label, active, hint, patch }) => (
+          <button key={label} type="button" title={hint} aria-pressed={active} disabled={disabled} onClick={() => change(patch)} className={button(active)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {toggles.map(({ label, active, patch }) => (
+        <button key={label} type="button" aria-pressed={active} disabled={disabled} onClick={() => change(patch)} className={`border-line flex items-center gap-1.5 border ${button(active)} h-7`}>
+          <span className={`size-1.5 rounded-full ${active ? 'bg-ok' : 'bg-line-strong'}`} aria-hidden />
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 function ActionBar({ project, remaining }: { project: Project; remaining: number }): ReactNode {
   const activeProjectId = useStore((s) => s.queue.activeProjectId)
-  const parsed = project.sources.map((s) => parseTimecodes(s.timecodes, s.meta?.durationSec ?? null))
-  const segments = parsed.reduce((sum, p) => sum + p.segments.length, 0)
-  const issues = parsed.reduce((sum, p) => sum + p.issues.length, 0)
-  const totalMs = parsed.reduce((sum, p) => sum + p.totalMs, 0)
+  const issues = project.sources.reduce((sum, s) => sum + parseTimecodes(s.timecodes, s.meta?.durationSec ?? null).issues.length, 0)
+  const listed = project.sources.flatMap((s) => s.clips.filter((c) => !c.orphan).map((clip) => ({ clip, hasUrl: Boolean(s.videoId) })))
+  const selected = listed.filter(({ clip }) => clip.selected)
+  const totalMs = selected.reduce((sum, { clip }) => sum + clip.endMs - clip.startMs, 0)
 
-  const clips = project.sources.filter((s) => s.videoId).flatMap((s) => s.clips.filter((c) => !c.orphan))
+  const clips = selected.filter(({ hasUrl }) => hasUrl).map(({ clip }) => clip)
   const ready = clips.filter((c) => c.fileName).length
   const missing = clips.length - ready
-  const noUrl = segments > 0 && clips.length === 0
 
-  const redownloadAll = (): void =>
+  const redownload = (): void =>
     openModal({
       type: 'confirm',
-      title: missing ? t('Частина кліпів уже на диску') : t('Перекачати всі кліпи?'),
+      title: missing ? t('Частина кліпів уже на диску') : t('Перекачати обрані кліпи?'),
       body: t('Готово {0} з {1}. Перекачування замінить готові файли новими, з поточними налаштуваннями.', ready, clips.length),
       actions: [
-        { label: t('Перекачати все'), kind: 'secondary', run: () => startDownloads(project, 'all') },
+        { label: t('Перекачати {0}', clipsCount(clips.length)), kind: 'secondary', run: () => startDownloads(project, 'all') },
         ...(missing
-          ? [{ label: t('Докачати {0}', clipsCount(missing)), kind: 'primary' as const, run: () => startDownloads(project, 'missing') }]
+          ? [{ label: t('Скачати лише нові ({0})', missing), kind: 'primary' as const, run: () => startDownloads(project, 'missing') }]
           : [])
       ]
     })
 
   return (
-    <div className="border-line shrink-0 border-t px-8 py-3">
-      <div className="mx-auto flex max-w-230 items-center justify-between gap-4">
-        <p className="min-w-0 tabular-nums" aria-live="polite">
-          {remaining > 0 ? (
-            <>
-              {activeProjectId === project.id ? t('Завантажується') : t('Чекає на інший проєкт')}
-              <span className="text-muted">{t(', залишилося {0}', clipsCount(remaining))}</span>
-            </>
-          ) : segments ? (
-            <>
-              {segmentsCount(segments)}
-              <span className="text-muted">{t(', разом {0}', formatTime(totalMs))}</span>
-              {ready > 0 && !missing && <span className="text-muted">{t('. Усе скачано. Щоб докинути ще, допишіть таймкод')}</span>}
-              {noUrl && <span className="text-muted">{t('. Додайте посилання на відео')}</span>}
-            </>
-          ) : (
-            <span className="text-faint">{t('Ще немає відрізків для завантаження')}</span>
-          )}
-          {issues > 0 && !remaining && <span className="text-bad">{t(', рядків з помилкою: {0}', issues)}</span>}
-        </p>
-        <div className="flex gap-2">
-          {remaining > 0 ? (
-            <Button icon={Square} onClick={() => void attempt(() => api.stopDownloads(project.id))}>{t('Зупинити')}</Button>
-          ) : project.status === 'cleaned' ? (
-            <Button kind="primary" icon={RotateCw} disabled={!clips.length} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>{t('Завантажити знову')}</Button>
-          ) : (
-            <>
-              {ready > 0 && (
-                <Button icon={RotateCw} onClick={redownloadAll}>
-                  {t('Перекачати все')}
-                </Button>
-              )}
-              {(missing > 0 || !ready) && (
-                <Button kind="primary" icon={Download} disabled={!missing} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>
-                  {ready ? t('Докачати {0}', clipsCount(missing)) : t('Скачати все')}
-                </Button>
-              )}
-            </>
-          )}
+    <div className="border-line shrink-0 border-t px-8 py-2.5">
+      <div className="mx-auto max-w-230 space-y-2">
+        <QuickOptions project={project} disabled={remaining > 0} />
+        <div className="flex items-center justify-between gap-4">
+          <p className="min-w-0 tabular-nums" aria-live="polite">
+            {remaining > 0 ? (
+              <>
+                {activeProjectId === project.id ? t('Завантажується') : t('Чекає на інший проєкт')}
+                <span className="text-muted">{t(', залишилося {0}', clipsCount(remaining))}</span>
+              </>
+            ) : listed.length ? (
+              <>
+                {t('Вибрано {0} з {1}', selected.length, listed.length)}
+                {selected.length > 0 && <span className="text-muted">{t(', разом {0}', formatTime(totalMs))}</span>}
+                {ready > 0 && !missing && <span className="text-muted">{t('. Усе скачано')}</span>}
+                {clips.length < selected.length && <span className="text-muted">{t('. Додайте посилання на відео')}</span>}
+              </>
+            ) : (
+              <span className="text-faint">{t('Ще немає відрізків для завантаження')}</span>
+            )}
+            {issues > 0 && !remaining && <span className="text-bad">{t(', рядків з помилкою: {0}', issues)}</span>}
+          </p>
+          <div className="flex gap-2">
+            {remaining > 0 ? (
+              <Button icon={Square} onClick={() => void attempt(() => api.stopDownloads(project.id))}>{t('Зупинити')}</Button>
+            ) : (
+              <>
+                {ready > 0 && <Button icon={RotateCw} onClick={redownload}>{t('Перекачати обрані')}</Button>}
+                {(missing > 0 || !ready) && (
+                  <Button kind="primary" icon={Download} disabled={!missing} title="Ctrl+Enter" onClick={() => void startDownloads(project, 'missing')}>
+                    {t('Скачати обрані ({0})', missing)}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -260,7 +306,8 @@ export function ProjectView({ project }: { project: Project }): ReactNode {
   const wasBusy = useRef(busy)
   // Після старту показуємо прогрес: зі списком на 30+ таймкодів кліпи лишаються далеко внизу.
   useEffect(() => {
-    if (busy && !wasBusy.current) clips.current?.scrollIntoView({ behavior: 'smooth' })
+    // Той, хто дивиться відео далі, має лишитися біля плеєра.
+    if (busy && !wasBusy.current && !useStore.getState().player) clips.current?.scrollIntoView({ behavior: 'smooth' })
     wasBusy.current = busy
   }, [busy])
   return (
@@ -269,7 +316,7 @@ export function ProjectView({ project }: { project: Project }): ReactNode {
       <div className="min-h-0 flex-1 overflow-y-auto px-5.5 py-5 [scrollbar-gutter:stable_both-edges]">
         <div className="mx-auto max-w-230 space-y-4">
           {project.sources.map((source, index) => (
-            <SourceCard key={source.id} projectId={project.id} source={source} index={index} total={project.sources.length} locked={busy} />
+            <SourceCard key={source.id} project={project} source={source} index={index} total={project.sources.length} locked={busy} />
           ))}
           <Button kind="ghost" icon={Plus} className="-ml-2" onClick={() => void attempt(() => api.addSource(project.id, ''))}>{t('Додати відео')}</Button>
           <OptionsSection project={project} busy={busy} />

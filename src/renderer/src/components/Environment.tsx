@@ -16,7 +16,9 @@ const isOld = (version: string | null): boolean => {
   return match !== null && Date.now() - Date.UTC(+match[1]!, +match[2]! - 1, +match[3]!) > 60 * 86_400_000
 }
 
-function Command({ text }: { text: string }): ReactNode {
+export const installCommand = (tool: 'ytDlp' | 'deno'): string => TOOLS.find(({ key }) => key === tool)!.install
+
+export function Command({ text }: { text: string }): ReactNode {
   return (
     <div className="bg-bg border-line mt-2 flex items-center justify-between gap-2 rounded-md border py-1 pr-1 pl-2.5">
       <code className="font-mono text-xs select-text">{text}</code>

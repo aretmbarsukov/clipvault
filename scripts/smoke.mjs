@@ -1,6 +1,7 @@
 // Запускає зібраний застосунок і перевіряє, що вікно, IPC, сховище та вихід справді працюють.
 // Використання: node scripts/smoke.mjs <шлях до ClipVault.exe> [аргументи]
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright-core'
@@ -20,8 +21,32 @@ await page.getByRole('dialog').waitFor({ state: 'detached' })
 await page.keyboard.press('Control+n')
 await page.getByLabel('Назва', { exact: true }).fill('Перевірка: тест?')
 await page.keyboard.press('Enter')
+await page.getByRole('tab', { name: 'Текст' }).click()
 await page.getByLabel('Таймкоди').fill('02:13-03:06\n0:20-0:10')
 await page.getByText('Рядок 2: початок має бути раніше за кінець').waitFor()
+
+// Плеєр: чи грає ця збірка відео з локальної адреси та які кодеки вона справді знає.
+const server = createServer((request, response) => {
+  const body = readFileSync(join(import.meta.dirname, request.url === '/mp4' ? 'sample.mp4' : 'sample.webm'))
+  response.writeHead(200, { 'Content-Type': request.url === '/mp4' ? 'video/mp4' : 'video/webm', 'Content-Length': body.length }).end(body)
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const playable = (path) =>
+  page.evaluate(
+    (src) =>
+      new Promise((resolve) => {
+        const video = Object.assign(document.createElement('video'), { src, muted: true })
+        video.onended = () => resolve('грає')
+        video.onerror = () => resolve(`помилка ${video.error.code}: ${video.error.message}`)
+        video.play().catch(() => {})
+      }),
+    `http://127.0.0.1:${server.address().port}/${path}`
+  )
+const [webm, mp4] = [await playable('webm'), await playable('mp4')]
+console.log(`VP9 + Opus: ${webm}\nH.264 + AAC: ${mp4}`)
+if (webm !== 'грає') throw new Error('Плеєр не відтворює VP9 + Opus')
+server.close()
+server.closeAllConnections()
 await app.close()
 
 const folder = join(dir, 'root', 'Перевірка тест')

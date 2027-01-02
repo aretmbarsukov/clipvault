@@ -1,8 +1,9 @@
 import { setLanguage, t } from '@shared/i18n'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell, type MenuItemConstructorOptions } from 'electron'
 import { CHANNEL_PREFIX, CHANNELS, EVENT_CHANNEL, type Result } from '@shared/ipc'
 import { DEFAULT_OPTIONS, type AppEvent, type LogLine, type Settings } from '@shared/types'
+import { AppError } from './errors'
 import { clipPath, removeTemp } from './folders'
 import { createHandlers } from './handlers'
 import { JsonFile } from './json-file'
@@ -11,13 +12,17 @@ import { Previews } from './previews'
 import { Projects } from './projects'
 import { DownloadQueue } from './queue'
 import { toProjects, toSettings } from './sanitize'
+import { StreamProxy } from './stream-proxy'
+import { Streams } from './streams'
 import { Tasks } from './tasks'
 import { Updater } from './updater'
+import { Videos } from './videos'
 import { Capabilities } from './services/capabilities'
 
 let window: BrowserWindow | null = null
 let shutdown: (() => Promise<void>) | null = null
 let closing = false
+let releaseStreams = (): void => {}
 
 const devUrl = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
 
@@ -64,6 +69,9 @@ function createWindow(): void {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
+  // Після перезавантаження сторінки старі потоки вже нікому не потрібні.
+  webContents.on('did-start-navigation', (details) => details.isMainFrame && !details.isSameDocument && releaseStreams())
+  webContents.on('render-process-gone', () => releaseStreams())
   webContents.on('will-navigate', (event) => event.preventDefault())
   webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
 
@@ -101,6 +109,8 @@ async function start(): Promise<void> {
     ytDlpPath: '',
     ffmpegPath: '',
     encoder: 'auto',
+    markMode: 'player',
+    previewQuality: '720',
     defaults: DEFAULT_OPTIONS
   })
   setLanguage(settings.language)
@@ -132,13 +142,24 @@ async function start(): Promise<void> {
   const tasks = new Tasks({ projects, capabilities, settings: () => settings, emit, log })
   const previews = new Previews({ dir: join(dataDir, 'previews'), settings: () => settings, emit, log })
   void previews.prune()
+  const videos = new Videos({ settings: () => settings, log })
+  const proxy = new StreamProxy({
+    log: (text) => log({ text: `[${t('плеєр')}] ${text}`, transient: false }),
+    async systemProxy(url) {
+      const rule = (await session.defaultSession.resolveProxy(url)).split(';')[0]?.trim() ?? ''
+      const [, kind, host] = /^(PROXY|HTTPS) (\S+)$/.exec(rule) ?? []
+      return host ? `${kind === 'HTTPS' ? 'https' : 'http'}://${host}` : null
+    }
+  })
+  const streams = new Streams({ projects, videos, proxy, log })
+  releaseStreams = () => streams.releaseAll()
   serveMedia(([kind, ...ids]) => {
     if (kind === 'preview') return previews.path(ids[0] ?? '')
     const found = projects.findClip(ids[0] ?? '', { sourceId: ids[1] ?? '', clipId: ids[2] ?? '' })
     return found?.clip.fileName ? clipPath(found.project, found.clip.fileName) : null
   })
   shutdown = async () => {
-    await Promise.all([queue.stop(), tasks.cancel(), previews.cancel()])
+    await Promise.all([queue.stop(), tasks.cancel(), previews.cancel(), videos.cancelAll(), streams.close()])
     await Promise.all([settingsFile.flush(), projectsFile.flush()])
   }
 
@@ -147,6 +168,8 @@ async function start(): Promise<void> {
     updater,
     tasks,
     previews,
+    videos,
+    streams,
     async prepareQuit() {
       // Інсталятор уже чекатиме на вихід, тому зберегти все треба до його запуску.
       await shutdown?.()
@@ -179,7 +202,7 @@ async function start(): Promise<void> {
         }
         return { ok: true, data: await handler(...args) }
       } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : String(error) }
+        return { ok: false, error: error instanceof Error ? error.message : String(error), code: error instanceof AppError ? error.code : undefined }
       }
     })
   }

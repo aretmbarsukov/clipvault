@@ -1,5 +1,5 @@
 import { t, type TextKey } from '@shared/i18n'
-import type { CookiesBrowser, DownloadOptions, VideoMeta } from '@shared/types'
+import type { CookiesBrowser, DownloadOptions, ErrorCode, VideoMeta } from '@shared/types'
 
 function commonArgs(cookies: CookiesBrowser, ffmpegPath: string): string[] {
   return [
@@ -162,29 +162,30 @@ export interface ExplainedError {
   message: string
   /** Помилка повториться на кожному кліпі, тому немає сенсу продовжувати чергу. */
   fatal: boolean
+  code?: ErrorCode
 }
 
-const KNOWN_ERRORS: [RegExp, TextKey, boolean][] = [
+const KNOWN_ERRORS: [RegExp, TextKey, boolean, ErrorCode?][] = [
   [/no space left|not enough space|enospc|there is not enough space on the disk/i, 'На диску закінчилося місце', true],
-  [/could not copy .*cookie|permission denied.*cookies/i, 'Браузер блокує файл cookies. Повністю закрийте його або оберіть Firefox', true],
-  [/failed to decrypt|dpapi/i, 'Chrome та Edge шифрують cookies, і yt-dlp не може їх прочитати. Увійдіть у YouTube через Firefox і оберіть його', true],
-  [/could not find .*cookies database/i, 'У вибраному браузері не знайдено cookies. Оберіть інший браузер', true],
-  [/confirm you.?re not a bot/i, 'YouTube просить підтвердити, що ви не бот. Увімкніть «Cookies з браузера»', true],
-  [/http error 429|too many requests/i, 'YouTube тимчасово обмежив запити. Збільште паузу між кліпами й спробуйте пізніше', true],
-  [/confirm your age|age.?restricted/i, 'Відео має вікове обмеження. Увімкніть «Cookies з браузера»', false],
-  [/private video/i, 'Це приватне відео', false],
-  [/video unavailable|has been removed|no longer available/i, 'Відео недоступне або видалене', false],
-  [/members.?only|join this channel/i, 'Відео лише для спонсорів каналу. Потрібні cookies вашого браузера', false],
-  [/http error 403|403 forbidden/i, 'YouTube відхилив запит (403). Оновіть yt-dlp і спробуйте ще раз', false],
-  [/requested format is not available|only images are available/i, 'Немає доступного відеоформату. Оновіть yt-dlp та перевірте, чи встановлено Deno', false],
+  [/could not copy .*cookie|permission denied.*cookies/i, 'Браузер блокує файл cookies. Повністю закрийте його або оберіть Firefox', true, 'auth'],
+  [/failed to decrypt|dpapi/i, 'Chrome та Edge шифрують cookies, і yt-dlp не може їх прочитати. Увійдіть у YouTube через Firefox і оберіть його', true, 'auth'],
+  [/could not find .*cookies database/i, 'У вибраному браузері не знайдено cookies. Оберіть інший браузер', true, 'auth'],
+  [/confirm you.?re not a bot/i, 'YouTube просить підтвердити, що ви не бот. Увімкніть «Cookies з браузера»', true, 'auth'],
+  [/http error 429|too many requests/i, 'YouTube тимчасово обмежив запити. Збільште паузу між кліпами й спробуйте пізніше', true, 'network'],
+  [/confirm your age|age.?restricted/i, 'Відео має вікове обмеження. Увімкніть «Cookies з браузера»', false, 'auth'],
+  [/private video/i, 'Це приватне відео', false, 'gone'],
+  [/video unavailable|has been removed|no longer available/i, 'Відео недоступне або видалене', false, 'gone'],
+  [/members.?only|join this channel/i, 'Відео лише для спонсорів каналу. Потрібні cookies вашого браузера', false, 'auth'],
+  [/http error 403|403 forbidden/i, 'YouTube відхилив запит (403). Оновіть yt-dlp і спробуйте ще раз', false, 'network'],
+  [/requested format is not available|only images are available/i, 'Немає доступного відеоформату. Оновіть yt-dlp та перевірте, чи встановлено Deno', false, 'deno'],
   [/ffmpeg (is )?not (found|installed)|ffmpeg could not be found/i, 'Не знайдено ffmpeg. Перевірте шлях у налаштуваннях', true],
-  [/getaddrinfo|failed to resolve|name resolution|network is unreachable|no route to host/i, 'Немає з’єднання з інтернетом', true],
-  [/timed out|connection (was )?(reset|aborted)|incompleteread/i, 'З’єднання обірвалося. Спробуйте докачати кліп', false]
+  [/getaddrinfo|failed to resolve|name resolution|network is unreachable|no route to host/i, 'Немає з’єднання з інтернетом', true, 'network'],
+  [/timed out|connection (was )?(reset|aborted)|incompleteread/i, 'З’єднання обірвалося. Спробуйте докачати кліп', false, 'network']
 ]
 
 export function explainError(lines: string[]): ExplainedError {
   const text = lines.join('\n')
-  for (const [pattern, message, fatal] of KNOWN_ERRORS) if (pattern.test(text)) return { message: t(message), fatal }
+  for (const [pattern, message, fatal, code] of KNOWN_ERRORS) if (pattern.test(text)) return { message: t(message), fatal, code }
   const last = lines.findLast((line) => /^error/i.test(line)) ?? lines.at(-1) ?? ''
   return { message: last.replace(/^ERROR:\s*/i, '').slice(0, 300) || t('Невідома помилка, подробиці в лозі'), fatal: false }
 }

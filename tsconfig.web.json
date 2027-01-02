@@ -5,5 +5,5 @@
     "skipLibCheck": true, "composite": true, "noEmit": true, "types": ["vite/client"],
     "paths": { "@shared/*": ["./src/shared/*"] }
   },
-  "include": ["src/renderer/src", "src/shared"]
+  "include": ["src/renderer/src", "src/shared", "tests/player.test.ts"]
 }

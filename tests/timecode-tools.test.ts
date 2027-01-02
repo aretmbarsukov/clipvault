@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { appendLines, chapterLines, removeLine, shiftTimecodes, sortTimecodes, topMoments } from '@shared/timecode-tools'
-import { parseTimecodes } from '@shared/timecodes'
+import { appendLines, chapterLines, cleanLabelInput, rangeProblem, removeLine, replaceLine, shiftTimecodes, sortTimecodes, topMoments } from '@shared/timecode-tools'
+import { formatClock, parseTimecodes } from '@shared/timecodes'
 import { concatList } from '../src/main/services/ffmpeg'
 
 describe('інструменти таймкодів', () => {
@@ -44,5 +44,28 @@ describe('інструменти таймкодів', () => {
   })
   it('екранує шляхи для склейки', () => {
     expect(concatList(["C:\\Відео\\it's.mp4"])).toBe("file 'C:/Відео/it'\\''s.mp4'\n")
+  })
+})
+
+describe('відрізки з плеєра', () => {
+  const { segments } = parseTimecodes('0:10-0:20 a\n0:30-0:40')
+  it('перевіряє порядок, межі та дублікати', () => {
+    expect(rangeProblem(1000, 2000, 60, segments)).toBeNull()
+    expect(rangeProblem(null, 2000, 60, segments)).toMatch(/Спершу/)
+    expect(rangeProblem(2000, 2000, 60, segments)).toMatch(/пізніше/)
+    expect(rangeProblem(50_000, 70_000, 60, segments)).toMatch(/межі/)
+    expect(rangeProblem(50_000, 70_000, null, segments)).toBeNull()
+    expect(rangeProblem(10_000, 20_000, 60, segments)).toMatch(/вже є|уже є/)
+    expect(rangeProblem(10_000, 20_000, 60, segments, '10000-20000')).toBeNull()
+  })
+  it('заміна рядка не чіпає решти', () => {
+    expect(replaceLine('# x\n0:10-0:20 a\n0:30-0:40', 2, '00:11-00:20 b')).toBe('# x\n00:11-00:20 b\n0:30-0:40')
+  })
+  it('мітка годиться для імені файлу', () => {
+    expect(cleanLabelInput('  a/b: "c" <d>?\t')).toBe('a b c d')
+    expect(cleanLabelInput('x'.repeat(90))).toHaveLength(60)
+  })
+  it('годинник плеєра має сталу ширину', () => {
+    expect([0, 0.3, 754.52, 3723.999].map(formatClock)).toEqual(['00:00:00.0', '00:00:00.3', '00:12:34.5', '01:02:03.9'])
   })
 })

@@ -7,9 +7,9 @@ import { QUALITIES, type Clip, type MediaInfo, type Project, type Source } from 
 import { api } from '../lib/api'
 import { allClips, formatBytes } from '../lib/format'
 import { attempt, openModal, progressKey, useStore } from '../store'
-import { Button, IconButton, Menu } from './ui'
+import { Button, Checkbox, IconButton, Menu } from './ui'
 
-const LABELS: Record<Clip['status'], TextKey> = {
+export const STATUS_LABELS: Record<Clip['status'], TextKey> = {
   idle: 'Не завантажено',
   queued: 'В черзі',
   downloading: 'Завантаження',
@@ -18,7 +18,7 @@ const LABELS: Record<Clip['status'], TextKey> = {
   done: 'Готово',
   error: 'Помилка'
 }
-const COLORS: Record<Clip['status'], string> = {
+export const STATUS_COLORS: Record<Clip['status'], string> = {
   idle: 'text-faint',
   queued: 'text-muted',
   downloading: 'text-fg',
@@ -106,7 +106,16 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
       }}
     >
       <div className="flex min-h-7 items-center gap-4">
-        <span className="text-faint w-5 shrink-0 text-right tabular-nums">{clip.orphan ? '·' : clip.number}</span>
+        {clip.orphan ? (
+          <span className="w-3.5 shrink-0" />
+        ) : (
+          <Checkbox
+            label={t('Вибрати для скачування')}
+            checked={clip.selected}
+            onChange={(selected) => void attempt(() => api.selectClips(projectId, [{ sourceId: source.id, clipId: clip.id }], selected))}
+          />
+        )}
+        <span className="text-faint w-4 shrink-0 text-right tabular-nums">{clip.orphan ? '·' : clip.number}</span>
         <button
           type="button"
           disabled={!ready}
@@ -122,8 +131,8 @@ function ClipRow({ projectId, source, clip }: { projectId: string; source: Sourc
           </span>
           {clip.fileName && clip.media && <MediaBadges media={clip.media} colorWarning={clip.colorWarning} />}
         </span>
-        <span className={`shrink-0 tabular-nums ${COLORS[clip.status]}`}>
-          {t(LABELS[clip.status])}
+        <span className={`shrink-0 tabular-nums ${STATUS_COLORS[clip.status]}`}>
+          {t(STATUS_LABELS[clip.status])}
           {running && percent !== undefined && ` (${Math.round(percent)}%)`}
         </span>
         <span className="text-muted w-17 shrink-0 text-right tabular-nums">{clip.fileName && formatBytes(clip.sizeBytes)}</span>
@@ -185,10 +194,19 @@ export function ClipList({ project }: { project: Project }): ReactNode {
   const ready = project.sources.flatMap((s) =>
     s.clips.filter((c) => c.fileName && c.status === 'done' && !c.orphan).map((c) => ({ sourceId: s.id, clipId: c.id }))
   )
+  const listed = project.sources.flatMap((s) => s.clips.filter((c) => !c.orphan).map((c) => ({ sourceId: s.id, clipId: c.id, selected: c.selected })))
+  const allSelected = listed.every((c) => c.selected)
   return (
     <section aria-label={t('Кліпи')}>
       <div className="mb-2 flex min-h-7 items-center gap-2">
-        <h2 className="flex-1 font-medium">{t('Кліпи')}</h2>
+        <h2 className="font-medium">{t('Кліпи')}</h2>
+        <span className="flex-1">
+          {listed.length > 1 && (
+            <Button kind="ghost" className="h-7 px-2 text-xs" onClick={() => void attempt(() => api.selectClips(project.id, listed, !allSelected))}>
+              {allSelected ? t('Зняти вибір') : t('Вибрати всі')}
+            </Button>
+          )}
+        </span>
         {ready.length > 1 && (
           <>
             <div

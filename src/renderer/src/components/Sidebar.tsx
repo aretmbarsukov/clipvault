@@ -5,6 +5,7 @@ import type { Project } from '@shared/types'
 import { api } from '../lib/api'
 import { allClips, clipsCount, formatBytes, STATUS } from '../lib/format'
 import { attempt, openModal, selectProject, useStore } from '../store'
+import { QuickStart } from './QuickStart'
 import { Button } from './ui'
 
 function ProjectRow({ project, active, busy }: { project: Project; active: boolean; busy: boolean }): ReactNode {
@@ -60,6 +61,7 @@ export function Sidebar(): ReactNode {
 
       <div className="space-y-2 px-3 pt-1 pb-3">
         <Button icon={Plus} className="w-full" title="Ctrl+N" onClick={() => openModal({ type: 'newProject' })}>{t('Новий проєкт')}</Button>
+        {projects.length > 0 && <QuickStart />}
         <label className="relative block">
           <Search size={14} className="text-faint absolute top-2.25 left-2.5" aria-hidden />
           <input

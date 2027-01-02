@@ -21,7 +21,7 @@ export class Job {
       return result
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        throw new Error(t('Не знайдено {0}. Перевірте програми в налаштуваннях', command))
+        throw new Error(t('Не знайдено {0}. Перевірте програми в налаштуваннях', command), { cause: error })
       }
       throw error
     } finally {
