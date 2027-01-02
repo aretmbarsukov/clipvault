@@ -16,7 +16,7 @@ import type {
   Source,
   VideoMeta
 } from '@shared/types'
-import { clipPath, fileSize, measureFolder, removeTemp, samePath } from './folders'
+import { clipPath, fileSize, measureFolder, removeEmptyParent, removeTemp, samePath } from './folders'
 import type { JsonFile } from './json-file'
 import { safeName, uniqueName } from './naming'
 import { syncClips, toOptions } from './sanitize'
@@ -301,6 +301,7 @@ export class Projects {
         const size = await fileSize(path)
         if (size === 'unknown') throw new Error(t('Диск недоступний'))
         if (size !== null) await (mode === 'trash' ? this.deps.trash(path) : rm(path, { maxRetries: 3, retryDelay: 100 }))
+        await removeEmptyParent(found.project, found.clip.fileName)
         this.patchClip(projectId, ref, { fileName: null, sizeBytes: 0, status: 'idle', error: null })
       } catch {
         failed++

@@ -1,6 +1,6 @@
 import { t, translate } from '@shared/i18n'
 import { Check, ChevronDown, Copy, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useId, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { api } from '../lib/api'
 
 type ButtonKind = 'primary' | 'secondary' | 'ghost' | 'danger'
@@ -104,14 +104,31 @@ export interface MenuItem {
   onSelect: () => void
 }
 
+function scrollArea(from: HTMLElement): HTMLElement {
+  for (let node = from.parentElement; node; node = node.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(node).overflowY)) return node
+  }
+  return document.documentElement
+}
+
 export function Menu({ trigger, items }: { trigger: (open: () => void, isOpen: boolean) => ReactNode; items: MenuItem[] }): ReactNode {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLDivElement>(null)
+  const [above, setAbove] = useState(false)
+
+  // Унизу прокрутки меню не влазить під кнопку, тож відкривається вгору.
+  useLayoutEffect(() => {
+    if (!open || !root.current || !list.current) return
+    const button = root.current.getBoundingClientRect()
+    const area = scrollArea(root.current).getBoundingClientRect()
+    const height = list.current.offsetHeight + 4
+    setAbove(button.bottom + height > area.bottom && button.top - height > area.top)
+  }, [open])
 
   useEffect(() => {
     if (!open) return
-    list.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus()
+    list.current?.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true })
     const onDown = (event: MouseEvent): void => {
       if (!root.current?.contains(event.target as Node)) setOpen(false)
     }
@@ -138,7 +155,7 @@ export function Menu({ trigger, items }: { trigger: (open: () => void, isOpen: b
         <div
           ref={list}
           role="menu"
-          className="border-line bg-raised absolute right-0 z-30 mt-1 min-w-52 rounded-lg whitespace-nowrap border p-1 shadow-xl shadow-black/40"
+          className={`border-line bg-raised absolute right-0 z-30 max-h-72 min-w-52 overflow-y-auto rounded-lg whitespace-nowrap border p-1 shadow-xl shadow-black/40 ${above ? 'bottom-full mb-1' : 'mt-1'}`}
         >
           {items.map(({ label, icon: Icon, danger, checked, disabled, onSelect }) => (
             <button

@@ -1,7 +1,7 @@
 {
   "name": "clipvault",
   "productName": "ClipVault",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Менеджер проєктів і нарізки відрізків із YouTube",
   "author": "ClipVault",
   "license": "MIT",
@@ -87,6 +87,7 @@
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
+    "zod": "^4.6.7",
     "zustand": "^5.1.1"
   },
   "dependencies": {

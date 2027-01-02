@@ -2,14 +2,18 @@ import { t } from '@shared/i18n'
 import { statfs, stat } from 'node:fs/promises'
 import { dirname, isAbsolute } from 'node:path'
 import { app, clipboard, dialog, shell, type BrowserWindow } from 'electron'
+import type { AiProvider } from '@shared/ai'
 import type { ApiHandlers } from '@shared/ipc'
 import { QUALITIES, type DeleteMode, type LogLine, type ProjectStatus, type Settings } from '@shared/types'
+import type { AiAccounts } from './ai/accounts'
+import type { Analyzer } from './ai/analyzer'
+import { AiError, KEY_PAGES, looksLikeKey } from './ai/providers'
 import { clipPath } from './folders'
 import type { ClipRef, Projects } from './projects'
 import type { ClipRequest } from './queue'
 import type { DownloadQueue } from './queue'
 import type { Previews } from './previews'
-import { toSettings, toStreamRequest } from './sanitize'
+import { toAnalysisParams, toProvider, toSettings, toStreamRequest } from './sanitize'
 import type { Streams } from './streams'
 import type { Tasks } from './tasks'
 import type { Capabilities } from './services/capabilities'
@@ -26,6 +30,10 @@ interface Deps {
   previews: Previews
   videos: Videos
   streams: Streams
+  accounts: AiAccounts
+  analyzer: Analyzer
+  /** Новий ключ має власні ліміти, старі позначки більше не діють. */
+  resetAiLimits: () => void
   /** Завершує процеси й зберігає дані перед виходом. */
   prepareQuit: () => Promise<void>
   window: () => BrowserWindow | null
@@ -42,7 +50,7 @@ const mode = (value: unknown): DeleteMode => (value === 'permanent' ? 'permanent
 const statuses: ProjectStatus[] = ['active', 'done', 'cleaned']
 
 export function createHandlers(deps: Deps): ApiHandlers {
-  const { projects, queue, settings, tasks, previews, videos, streams } = deps
+  const { projects, queue, settings, tasks, previews, videos, streams, accounts, analyzer } = deps
   const metaRequests = new Map<string, AbortController>()
 
   const requireNoTask = (projectId: string): void => {
@@ -52,6 +60,12 @@ export function createHandlers(deps: Deps): ApiHandlers {
     const videoId = projects.get(projectId).sources.find((s) => s.id === sourceId)?.videoId
     if (!videoId) throw new Error(t('Вставте посилання на відео YouTube'))
     return videoId
+  }
+
+  const provider = (value: unknown): AiProvider => {
+    const found = toProvider(value)
+    if (!found) throw new Error(t('Некоректний запит'))
+    return found
   }
 
   const requireIdle = (projectId: string): void => {
@@ -84,7 +98,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
   }
 
   return {
-    getSnapshot: () => ({ task: tasks.state(), update: deps.updater.state(), settings: settings.get(), projects: projects.all(), queue: queue.state(), notice: deps.takeNotice() }),
+    getSnapshot: () => ({ task: tasks.state(), update: deps.updater.state(), settings: settings.get(), projects: projects.all(), queue: queue.state(), ai: accounts.status(), analysisRuns: analyzer.runs(), notice: deps.takeNotice() }),
 
     async getDiskInfo() {
       // Кореневої папки може ще не бути: піднімаємося до найближчої наявної.
@@ -242,6 +256,50 @@ export function createHandlers(deps: Deps): ApiHandlers {
       const status = projects.findClip(projectId, { sourceId, clipId })?.clip.status
       if (status !== 'done') throw new Error(t('Цей кліп зараз обробляється'))
       await projects.deleteClip(projectId, { sourceId, clipId })
+    },
+
+    async connectAi(input) {
+      const name = provider(input?.provider)
+      const key = input.key === null ? (await clipboard.readText()).trim() : text(input.key)
+      // Чужий вміст буфера нікуди не надсилаємо: спершу перевіряємо, чи це взагалі ключ.
+      if (input.key === null && !looksLikeKey(name, key)) throw new AiError('key', t('У буфері немає ключа. Натисніть Copy біля ключа й спробуйте ще раз'))
+      const status = await accounts.connect({ provider: name, key, baseUrl: text(input.baseUrl), model: text(input.model) })
+      deps.resetAiLimits()
+      return status
+    },
+    disconnectAi: (name) => accounts.disconnect(provider(name)),
+    setAiRoles: (roles) => accounts.setRoles({ main: toProvider(roles?.main), second: toProvider(roles?.second) }),
+    async openKeyPage(name) {
+      const found = provider(name)
+      if (found !== 'custom') await shell.openExternal(KEY_PAGES[found])
+    },
+    clipboardHasKey: async (name) => looksLikeKey(provider(name), await clipboard.readText()),
+
+    getAnalysis: (videoId) => analyzer.load(text(videoId)),
+    startAnalysis: (projectId, sourceId, params, fresh) =>
+      analyzer.start({
+        videoId: videoIdOf(projectId, sourceId),
+        cookies: projects.get(projectId).options.cookies,
+        params: toAnalysisParams(params),
+        fresh: fresh === true
+      }),
+    stopAnalysis: () => analyzer.stop(),
+    clearAnalysis: (videoId) => analyzer.clear(text(videoId)),
+    assignShots: (videoId, shotIds, target) =>
+      analyzer.assign(
+        text(videoId),
+        Array.isArray(shotIds) ? shotIds.filter(Number.isInteger) : [],
+        target === null ? null : 'key' in target ? { key: text(target.key) } : { label: text(target.label) }
+      ),
+    async findCarByPhoto(videoId) {
+      const options: Electron.OpenDialogOptions = {
+        title: t('Оберіть 1–3 фото машини'),
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: t('Фото'), extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'avif'] }]
+      }
+      const window = deps.window()
+      const { canceled, filePaths } = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
+      return canceled || !filePaths.length ? null : analyzer.findByPhoto(text(videoId), filePaths.slice(0, 3))
     },
 
     previewCleanup: (ids) => projects.previewCleanup(ids),

@@ -1,8 +1,13 @@
 import { setLanguage, t } from '@shared/i18n'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, session, shell, type MenuItemConstructorOptions } from 'electron'
 import { CHANNEL_PREFIX, CHANNELS, EVENT_CHANNEL, type Result } from '@shared/ipc'
 import { DEFAULT_OPTIONS, type AppEvent, type LogLine, type Settings } from '@shared/types'
+import { carFolderFor } from '@shared/ai-filter'
+import { AiAccounts } from './ai/accounts'
+import { Analyzer } from './ai/analyzer'
+import { AiClient } from './ai/client'
+import type { Http } from './ai/providers'
 import { AppError } from './errors'
 import { clipPath, removeTemp } from './folders'
 import { createHandlers } from './handlers'
@@ -126,12 +131,25 @@ async function start(): Promise<void> {
     trash: (path) => shell.trashItem(path)
   })
   const capabilities = new Capabilities()
+
+  // net.fetch, а не fetch: так діють системний проксі й сертифікати Windows.
+  const http: Http = (url, init) => net.fetch(url, { ...init, credentials: 'omit' })
+  const accounts = new AiAccounts({ path: join(dataDir, 'ai.json'), vault: safeStorage, http, onError: reportSaveError })
+  await accounts.load()
+  const client = new AiClient({ http, log: (text) => log({ text: `[${t('ШІ')}] ${text}`, transient: false }), onWait: (until) => analyzer.waiting(until) })
+  const analyzer: Analyzer = new Analyzer({ dir: join(dataDir, 'ai'), settings: () => settings, client, credentials: (role) => accounts.credentials(role), emit, log })
+  void analyzer.prune()
+
   const queue = new DownloadQueue({
     projects,
     capabilities,
     settings: () => settings,
     emit,
     log,
+    async carFolder(videoId, clip) {
+      const analysis = await analyzer.load(videoId)
+      return analysis && carFolderFor(analysis, clip.startMs, clip.endMs)
+    },
     onProjectFinished(projectId, done, failed) {
       const name = projects.all().find((p) => p.id === projectId)?.name ?? ''
       const message = failed ? t('{0}: готово {1}, з помилкою {2}', name, done, failed) : t('{0}: усі кліпи завантажено ({1})', name, done)
@@ -154,13 +172,14 @@ async function start(): Promise<void> {
   const streams = new Streams({ projects, videos, proxy, log })
   releaseStreams = () => streams.releaseAll()
   serveMedia(([kind, ...ids]) => {
+    if (kind === 'keyframe') return analyzer.keyframePath(ids[0] ?? '', Number(ids[1]), Number(ids[2]))
     if (kind === 'preview') return previews.path(ids[0] ?? '')
     const found = projects.findClip(ids[0] ?? '', { sourceId: ids[1] ?? '', clipId: ids[2] ?? '' })
     return found?.clip.fileName ? clipPath(found.project, found.clip.fileName) : null
   })
   shutdown = async () => {
-    await Promise.all([queue.stop(), tasks.cancel(), previews.cancel(), videos.cancelAll(), streams.close()])
-    await Promise.all([settingsFile.flush(), projectsFile.flush()])
+    await Promise.all([queue.stop(), tasks.cancel(), previews.cancel(), videos.cancelAll(), streams.close(), analyzer.stop()])
+    await Promise.all([accounts.flush(), settingsFile.flush(), projectsFile.flush()])
   }
 
   const updater = new Updater((update) => emit({ type: 'update', update }))
@@ -170,6 +189,9 @@ async function start(): Promise<void> {
     previews,
     videos,
     streams,
+    accounts,
+    analyzer,
+    resetAiLimits: () => client.reset(),
     async prepareQuit() {
       // Інсталятор уже чекатиме на вихід, тому зберегти все треба до його запуску.
       await shutdown?.()

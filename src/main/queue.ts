@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { compatibilityIssues } from '@shared/media'
 import { ENCODER_LABELS, type AppEvent, type Clip, type DownloadOptions, type LogLine, type Quality, type QueueState, type Settings } from '@shared/types'
 import { watchUrl } from '@shared/youtube'
-import { clipPath, TEMP_DIR } from './folders'
+import { clipPath, removeEmptyParent, TEMP_DIR } from './folders'
 import { renameWithRetry } from './json-file'
-import { clipBaseName, uniqueName } from './naming'
+import { clipBaseName, safeName, uniqueName } from './naming'
 import { run, type RunHandle, type RunOptions, type RunResult } from './services/process'
 import type { ClipRef, Projects } from './projects'
 import type { Capabilities } from './services/capabilities'
@@ -48,6 +48,8 @@ interface Deps {
   emit: (event: AppEvent) => void
   log: (line: LogLine) => void
   onProjectFinished: (projectId: string, done: number, failed: number) => void
+  /** Машина, яку AI-розбір бачить у цьому відрізку. */
+  carFolder: (videoId: string, clip: Clip) => Promise<string | null>
 }
 
 class Cancelled extends Error {}
@@ -413,12 +415,25 @@ export class DownloadQueue {
     }
   }
 
+  /** «BMW M3 G80/» або порожній рядок, якщо опцію вимкнено чи машина невідома. */
+  private async carFolder(job: Job): Promise<string> {
+    const { project, source, clip } = this.deps.projects.findClip(job.projectId, job)!
+    if (!project.options.carFolders) return ''
+    const name = safeName((await this.deps.carFolder(source.videoId!, clip).catch(() => null)) ?? '', 60)
+    // Якщо підпапку створити не вдалося, кліп просто ляже поруч з іншими.
+    return name && (await mkdir(clipPath(project, name), { recursive: true }).then(() => true, () => false)) ? `${name}/` : ''
+  }
+
   /** Переносить готовий файл у папку проєкту, ніколи не затираючи чужий. */
   private async place(job: Job, from: string): Promise<string> {
+    const folder = await this.carFolder(job)
     const { project, clip } = this.deps.projects.findClip(job.projectId, job)!
     const previous = clip.fileName
-    if (previous) await rm(clipPath(project, previous), { force: true }).catch(() => {})
-    const base = clipBaseName(clip)
+    if (previous) {
+      await rm(clipPath(project, previous), { force: true }).catch(() => {})
+      if (!previous.startsWith(folder) || !folder) await removeEmptyParent(project, previous)
+    }
+    const base = folder + clipBaseName(clip)
     const owned = new Set(project.sources.flatMap((s) => s.clips.filter((c) => c !== clip && c.fileName).map((c) => c.fileName!.toLowerCase())))
     const name = uniqueName(base, '.mp4', (n) => owned.has(n.toLowerCase()) || existsSync(clipPath(project, n)))
     await renameWithRetry(from, clipPath(project, name))

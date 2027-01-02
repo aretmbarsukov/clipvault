@@ -93,6 +93,26 @@ export const buildPreviewArgs = (url: string, cookies: CookiesBrowser, ffmpegPat
   url
 ]
 
+/** Тимчасова копія для AI-розбору. res у сортуванні це менша сторона, тож вертикальні відео теж беруться в 480p. */
+export const buildProxyArgs = (url: string, cookies: CookiesBrowser, ffmpegPath: string, name: string): string[] => [
+  ...commonArgs(cookies, ffmpegPath),
+  '--force-overwrites',
+  '--newline',
+  '--no-mtime',
+  '--retries',
+  '5',
+  '-f',
+  'bestvideo+bestaudio/best/bestvideo',
+  '-S',
+  'res:480,fps:30,vcodec:h264,acodec:aac,lang',
+  '--merge-output-format',
+  'mp4',
+  '-o',
+  `${name}.%(ext)s`,
+  '--',
+  url
+]
+
 export const buildAudioArgs = (url: string, cookies: CookiesBrowser, ffmpegPath: string): string[] => [
   ...commonArgs(cookies, ffmpegPath),
   '--force-overwrites',

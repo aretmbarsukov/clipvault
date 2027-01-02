@@ -1,5 +1,6 @@
 import { setLanguage, t } from '@shared/i18n'
 import { create } from 'zustand'
+import type { AiStatus, Analysis, AnalysisRun } from '@shared/ai'
 import type { AppEvent, Environment, LogLine, Project, QueueState, Settings, Source, TaskState, UpdateState } from '@shared/types'
 import { parseYouTubeId, watchUrl } from '@shared/youtube'
 import { api } from './lib/api'
@@ -41,7 +42,11 @@ interface State {
   task: TaskState | null
   preview: { videoId: string; percent: number } | null
   /** Плеєр відкрито щонайбільше для одного відео, щоб звук не змішувався. */
-  player: { sourceId: string; autoplay: boolean } | null
+  player: { sourceId: string; autoplay: boolean; request?: { start: number; end: number } } | null
+  ai: AiStatus
+  /** За videoId. null: розбору ще не було. */
+  analyses: Record<string, Analysis | null>
+  analysisRuns: Record<string, AnalysisRun>
   /** Збільшується, коли таймкоди змінив інструмент, а не набір у полі: поле тоді перечитує текст. */
   timecodeRevision: Record<string, number>
   checking: boolean
@@ -65,6 +70,9 @@ export const useStore = create<State>(() => ({
   task: null,
   preview: null,
   player: null,
+  ai: { accounts: [], main: null, second: null },
+  analyses: {},
+  analysisRuns: {},
   timecodeRevision: {},
   checking: false,
   modal: null,
@@ -109,6 +117,13 @@ export function selectProject(id: string): void {
 }
 
 export const openPlayer = (sourceId: string): void => set({ player: { sourceId, autoplay: true } })
+
+export async function loadAnalysis(videoId: string): Promise<void> {
+  if (get().analyses[videoId] !== undefined) return
+  const analysis = await api.getAnalysis(videoId)
+  // Поки чекали на диск, розбір міг уже прийти подією.
+  set((s) => (s.analyses[videoId] ? {} : { analyses: { ...s.analyses, [videoId]: analysis } }))
+}
 
 /** Посилання стає проєктом, і відео одразу відкривається у плеєрі. */
 export function quickStart(url: string): Promise<boolean> {
@@ -191,6 +206,12 @@ function handleEvent(event: AppEvent): void {
     case 'preview':
       set({ preview: { videoId: event.videoId, percent: event.percent } })
       break
+    case 'analysis':
+      set((s) => ({ analyses: { ...s.analyses, [event.analysis.videoId]: event.analysis } }))
+      break
+    case 'analysisRun':
+      set((s) => ({ analysisRuns: { ...s.analysisRuns, [event.run.videoId]: event.run } }))
+      break
     case 'update':
       set({ update: event.update })
       break
@@ -212,9 +233,9 @@ function handleEvent(event: AppEvent): void {
 
 export async function initialize(): Promise<void> {
   window.clipvault.onEvent(handleEvent)
-  const { notice, ...snapshot } = await api.getSnapshot()
+  const { notice, analysisRuns, ...snapshot } = await api.getSnapshot()
   setLanguage(snapshot.settings.language)
-  set({ ...snapshot, selectedId: snapshot.projects[0]?.id ?? null, ready: true })
+  set({ ...snapshot, analysisRuns: Object.fromEntries(analysisRuns.map((run) => [run.videoId, run])), selectedId: snapshot.projects[0]?.id ?? null, ready: true })
   if (notice) toast(notice, 'info')
   if (snapshot.projects[0]) selectProject(snapshot.projects[0].id)
   void checkEnvironment()

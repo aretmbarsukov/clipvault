@@ -1,5 +1,6 @@
 import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
+import { DEFAULT_PARAMS, type AiProvider, type AnalysisParams } from '@shared/ai'
 import { CODEC_MIME, type CodecSupport } from '@shared/codecs'
 import { parseTimecodes } from '@shared/timecodes'
 import { DEFAULT_OPTIONS, type Clip, type DownloadOptions, type MediaInfo, type Project, type Settings, type Source, type StreamRequest, type VideoMeta } from '@shared/types'
@@ -25,6 +26,7 @@ export function toOptions(value: unknown, base: DownloadOptions = DEFAULT_OPTION
     precise: bool(raw.precise, base.precise),
     h264: bool(raw.h264, base.h264),
     noAudio: bool(raw.noAudio, base.noAudio),
+    carFolders: bool(raw.carFolders, base.carFolders),
     cookies: oneOf(raw.cookies, ['none', 'chrome', 'edge', 'firefox'], base.cookies),
     pauseSec: Math.min(120, Math.max(0, num(raw.pauseSec, base.pauseSec)))
   }
@@ -123,6 +125,17 @@ export function toProjects(value: unknown): Project[] {
       sources: list(p.sources).map(toSource),
       stats: isObject(p.stats) ? { bytes: num(p.stats.bytes), files: num(p.stats.files) } : { bytes: 0, files: 0 }
     }))
+}
+
+const PROVIDERS: AiProvider[] = ['gemini', 'openrouter', 'custom']
+export const toProvider = (value: unknown): AiProvider | null => (PROVIDERS.includes(value as AiProvider) ? (value as AiProvider) : null)
+
+export function toAnalysisParams(value: unknown): AnalysisParams {
+  const raw = isObject(value) ? value : {}
+  return {
+    sceneThreshold: Math.min(40, Math.max(3, num(raw.sceneThreshold, DEFAULT_PARAMS.sceneThreshold))),
+    review: bool(raw.review, DEFAULT_PARAMS.review)
+  }
 }
 
 const isBusy = (clip: Clip): boolean => ['queued', 'downloading', 'converting', 'checking'].includes(clip.status)

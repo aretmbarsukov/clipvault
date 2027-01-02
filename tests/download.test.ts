@@ -39,8 +39,9 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     timecodes?: string
     capabilities?: Capabilities
     ytDlpPath?: string
+    carFolder?: () => Promise<string | null>
   }
-  async function setup(name: string, scenario: Scenario, { options = {}, timecodes = '0:11.5-0:16.5 entry drift', capabilities = new Capabilities(), ytDlpPath = fixture.command[scenario] }: Setup = {}) {
+  async function setup(name: string, scenario: Scenario, { carFolder = async () => null, options = {}, timecodes = '0:11.5-0:16.5 entry drift', capabilities = new Capabilities(), ytDlpPath = fixture.command[scenario] }: Setup = {}) {
     const events: AppEvent[] = []
     const logs: string[] = []
     const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', defaults: DEFAULT_OPTIONS })
@@ -58,7 +59,8 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
       settings,
       emit: (event) => events.push(event),
       log: ({ text }) => logs.push(text),
-      onProjectFinished: (_, ok, failed) => finished([ok, failed])
+      onProjectFinished: (_, ok, failed) => finished([ok, failed]),
+      carFolder
     })
     const { id, folder } = await projects.create({ name, note: '', folder: null })
     const sourceId = projects.get(id).sources[0]!.id
@@ -101,6 +103,22 @@ describe.skipIf(!ytDlp)('черга зі справжніми yt-dlp та ffmpeg
     t.enqueue()
     expect(await t.done, t.logs.join('\n')).toEqual([1, 0])
     expect(t.clips()[0]!.media).toMatchObject({ width: 1080, height: 1920, codec: 'h264', bitDepth: 8, hdr: null })
+  })
+
+  it('кладе кліп у підпапку машини лише з увімкненою опцією, а видалення прибирає і порожню підпапку', async () => {
+    const carFolder = async (): Promise<string> => 'BMW: M3/G80'
+    const on = await setup('cars on', 'h264', { options: { carFolders: true }, timecodes: '0:12-0:13 m3_g80_01_drift', carFolder })
+    on.enqueue()
+    expect(await on.done, on.logs.join('\n')).toEqual([1, 0])
+    expect(on.clips()[0]!.fileName).toBe('BMW M3 G80/00.12-00.13 m3_g80_01_drift.mp4')
+    expect(await readdir(join(on.folder, 'BMW M3 G80'))).toHaveLength(1)
+    await on.projects.deleteClip(on.id, { sourceId: on.sourceId, clipId: on.clips()[0]!.id })
+    expect(await readdir(on.folder)).toEqual([])
+
+    const off = await setup('cars off', 'h264', { timecodes: '0:12-0:13', carFolder })
+    off.enqueue()
+    await off.done
+    expect(off.clips()[0]!.fileName).toBe('00.12-00.13.mp4')
   })
 
   it('склеює однакові кліпи без перекодування, а різні приводить до одного формату', async () => {

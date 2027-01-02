@@ -9,6 +9,7 @@ import { parseYouTubeId } from '@shared/youtube'
 import { api, ApiError } from '../lib/api'
 import { errorText, files, segmentsCount } from '../lib/format'
 import { attempt, editTimecodes, openModal, openPlayer, toast, useStore } from '../store'
+import { AiPanel } from './ai/AiPanel'
 import type { PlayerError } from './player/ErrorPanel'
 import { PlayerPanel } from './player/PlayerPanel'
 import { TimecodeEditor } from './TimecodeEditor'
@@ -63,9 +64,11 @@ function Preview({ source, loading, error, compact }: { source: Source; loading:
   )
 }
 
-const TABS: { value: MarkMode; label: 'Плеєр' | 'Текст' }[] = [
+type Tab = MarkMode | 'ai'
+const TABS: { value: Tab; label: 'Плеєр' | 'Текст' | 'AI-розбір' }[] = [
   { value: 'player', label: 'Плеєр' },
-  { value: 'text', label: 'Текст' }
+  { value: 'text', label: 'Текст' },
+  { value: 'ai', label: 'AI-розбір' }
 ]
 
 export function SourceCard({
@@ -82,7 +85,7 @@ export function SourceCard({
   locked: boolean
 }): ReactNode {
   const projectId = project.id
-  const [tab, setTab] = useState<MarkMode>(() => useStore.getState().settings?.markMode ?? 'player')
+  const [tab, setTab] = useState<Tab>(() => useStore.getState().settings?.markMode ?? 'player')
   const [url, setUrl] = useState(source.url)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<PlayerError | null>(null)
@@ -213,7 +216,7 @@ export function SourceCard({
         )}
       </div>
       {invalidUrl && <p className="text-bad mt-1.5 text-xs">{t('Це не схоже на посилання на відео YouTube')}</p>}
-      <Preview source={source} loading={loading} error={error?.message ?? null} compact={tab === 'player'} />
+      <Preview source={source} loading={loading} error={error?.message ?? null} compact={tab !== 'text'} />
 
       <div className="mt-4 mb-1.5 flex items-center gap-2">
         <div role="tablist" aria-label={t('Як відмічати моменти')} className="bg-bg border-line flex rounded-md border p-0.5">
@@ -245,6 +248,8 @@ export function SourceCard({
       </div>
       {tab === 'player' ? (
         <PlayerPanel project={project} source={source} error={error} onRetry={() => void load(true)} />
+      ) : tab === 'ai' ? (
+        <AiPanel project={project} source={source} />
       ) : (
         <TimecodeEditor
           key={revision}

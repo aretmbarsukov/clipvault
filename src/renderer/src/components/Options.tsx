@@ -11,6 +11,7 @@ export function describeOptions(options: DownloadOptions): string {
     options.precise ? t('точна порізка') : t('порізка по ключових кадрах'),
     options.h264 ? 'H.264 8-bit' : null,
     options.noAudio ? t('без звуку') : null,
+    options.carFolders ? t('підпапки за машиною') : null,
     options.cookies === 'none' ? null : `cookies: ${COOKIES.find((c) => c.value === options.cookies)?.label}`
   ]
     .filter(Boolean)
@@ -86,6 +87,13 @@ export function OptionsForm({
           checked={value.noAudio}
           disabled={disabled}
           onChange={(noAudio) => onChange({ noAudio })}
+        />
+        <Toggle
+          label={t('Підпапки за машиною')}
+          hint={t('Після AI-розбору кожен кліп лягає в папку своєї моделі, наприклад BMW M3 G80.')}
+          checked={value.carFolders}
+          disabled={disabled}
+          onChange={(carFolders) => onChange({ carFolders })}
         />
       </div>
     </div>

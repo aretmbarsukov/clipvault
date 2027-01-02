@@ -1,3 +1,4 @@
+import type { AiProvider, AiStatus, Analysis, AnalysisParams, PhotoMatch } from './ai'
 import type {
   AppEvent,
   AppSnapshot,
@@ -71,6 +72,23 @@ export interface ClipVaultApi {
   mergeClips(projectId: string): void
   cancelTask(): void
 
+  /** key: null означає «візьми з буфера обміну». Збережений ключ назад ніколи не повертається. */
+  connectAi(input: { provider: AiProvider; key: string | null; baseUrl: string; model: string }): AiStatus
+  disconnectAi(provider: AiProvider): AiStatus
+  setAiRoles(roles: { main: AiProvider | null; second: AiProvider | null }): AiStatus
+  openKeyPage(provider: AiProvider): void
+  /** Лише так чи ні: сам вміст буфера renderer не отримує. */
+  clipboardHasKey(provider: AiProvider): boolean
+  getAnalysis(videoId: string): Analysis | null
+  /** Починає розбір або продовжує перерваний. Перебіг приходить подіями. */
+  startAnalysis(projectId: string, sourceId: string, params: AnalysisParams, fresh: boolean): void
+  stopAnalysis(): void
+  clearAnalysis(videoId: string): void
+  /** Перепризначає кадри: наявна група, нова назва або null, щоб повернути відповідь ШІ. */
+  assignShots(videoId: string, shotIds: number[], target: { key: string } | { label: string } | null): void
+  /** Просить обрати 1–3 фото. null, якщо вікно вибору закрили. */
+  findCarByPhoto(videoId: string): PhotoMatch | null
+
   previewCleanup(projectIds: string[]): CleanupPreview
   cleanup(projectIds: string[], mode: DeleteMode): void
 }
@@ -118,6 +136,17 @@ const channelMap: Record<Channel, true> = {
   saveFrame: true,
   mergeClips: true,
   cancelTask: true,
+  connectAi: true,
+  disconnectAi: true,
+  setAiRoles: true,
+  openKeyPage: true,
+  clipboardHasKey: true,
+  getAnalysis: true,
+  startAnalysis: true,
+  stopAnalysis: true,
+  clearAnalysis: true,
+  assignShots: true,
+  findCarByPhoto: true,
   previewCleanup: true,
   cleanup: true
 }

@@ -25,7 +25,7 @@ describe('мова інтерфейсу', () => {
     const root = join(import.meta.dirname, '../src')
     const allowed = new Set([...Object.keys(RU), 'Українська', 'Русский'])
     for (const name of readdirSync(root, { recursive: true, encoding: 'utf8' })) {
-      if (!/\.tsx?$/.test(name) || name.endsWith('ru.ts')) continue
+      if (!/\.tsx?$/.test(name) || name.endsWith('ru.ts') || name.endsWith('car-words.ts')) continue
       const code = readFileSync(join(root, name), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
       const bare = code.replace(/'((?:\\.|[^'\\\n])*)'/g, (_, text: string) => (allowed.has(text.replaceAll('\\n', '\n').replaceAll('\\\\', '\\')) ? '' : text))
       expect(bare.match(/.*[а-яіїєґ].*/i)?.[0].replace(/.*Помилка\|Ошибка.*/, '') ?? '', name).toBe('')

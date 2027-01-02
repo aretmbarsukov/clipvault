@@ -1,3 +1,4 @@
+import type { AiStatus, Analysis, AnalysisRun } from './ai'
 import type { CodecSupport } from './codecs'
 
 export type Quality = '2160' | '1440' | '1080' | 'best'
@@ -30,6 +31,8 @@ export interface DownloadOptions {
   /** Гарантувати H.264 8-bit SDR + AAC на виході. */
   h264: boolean
   noAudio: boolean
+  /** Розкладати готові кліпи по підпапках за машиною з AI-розбору. */
+  carFolders: boolean
   cookies: CookiesBrowser
   pauseSec: number
 }
@@ -189,6 +192,8 @@ export interface AppSnapshot {
   settings: Settings
   projects: Project[]
   queue: QueueState
+  ai: AiStatus
+  analysisRuns: AnalysisRun[]
   /** Повідомлення про відновлення даних, якщо файл було пошкоджено. */
   notice: string | null
 }
@@ -232,6 +237,8 @@ export type AppEvent =
   | { type: 'update'; update: UpdateState }
   | { type: 'task'; task: TaskState | null }
   | { type: 'preview'; videoId: string; percent: number }
+  | { type: 'analysis'; analysis: Analysis }
+  | { type: 'analysisRun'; run: AnalysisRun }
   | { type: 'log'; lines: LogLine[] }
   | { type: 'toast'; kind: 'success' | 'error' | 'info'; message: string }
 
@@ -243,6 +250,7 @@ export const DEFAULT_OPTIONS: DownloadOptions = {
   precise: true,
   h264: true,
   noAudio: false,
+  carFolders: false,
   cookies: 'none',
   pauseSec: 1
 }

@@ -1,6 +1,6 @@
 import { t } from '@shared/i18n'
-import { lstat, readdir, rm } from 'node:fs/promises'
-import { join, parse, resolve, sep } from 'node:path'
+import { lstat, readdir, rm, rmdir } from 'node:fs/promises'
+import { dirname, join, parse, resolve, sep } from 'node:path'
 import type { FolderStats, Project } from '@shared/types'
 
 export const TEMP_DIR = '.clipvault-tmp'
@@ -52,6 +52,11 @@ export function clipPath(project: Pick<Project, 'folder'>, fileName: string): st
   const path = resolve(folder, fileName)
   if (!path.startsWith(folder.endsWith(sep) ? folder : folder + sep)) throw new Error(t('Недопустиме ім’я файлу'))
   return path
+}
+
+/** Підпапка машини зникає разом з останнім файлом. Непорожню rmdir не чіпає. */
+export async function removeEmptyParent(project: Pick<Project, 'folder'>, fileName: string): Promise<void> {
+  if (/[\\/]/.test(fileName)) await rmdir(dirname(clipPath(project, fileName))).catch(() => {})
 }
 
 export async function removeTemp(folder: string): Promise<void> {
