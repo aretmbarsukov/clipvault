@@ -1,13 +1,15 @@
 import { t, type TextKey } from '@shared/i18n'
-import { KeyRound, LoaderCircle, RefreshCw, ScanSearch, Settings2, Square, Trash2 } from 'lucide-react'
+import { Brain, KeyRound, LoaderCircle, RefreshCw, ScanSearch, Settings2, Square, Target, Trash2, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { DEFAULT_PARAMS, estimateRequests, type Analysis, type AnalysisRun, type AnalysisStage } from '@shared/ai'
+import { DEFAULT_PARAMS, estimateRequests, proxyUrl, type Analysis, type AnalysisRun, type AnalysisStage, type Calibration, type EvalScore } from '@shared/ai'
 import type { Project, Source } from '@shared/types'
 import { api } from '../../lib/api'
+import { formatBytes } from '../../lib/format'
 import { attempt, loadAnalysis, openModal, useStore } from '../../store'
 import { PlayerPanel } from '../player/PlayerPanel'
 import { Button, IconButton, Select, Toggle } from '../ui'
 import { AiResults } from './AiResults'
+import { AiReview } from './AiReview'
 import { AiAccountsPanel, AiWizard, providerName } from './AiSetup'
 
 const STAGES: Record<AnalysisStage, TextKey> = {
@@ -17,7 +19,8 @@ const STAGES: Record<AnalysisStage, TextKey> = {
   vision: 'ШІ дивиться кадри',
   merge: 'Зводимо однакові машини',
   review: 'Перевіряємо спірні кадри',
-  photo: 'Шукаємо машину за фото'
+  photo: 'Шукаємо машину за фото',
+  calibrate: 'Звіряємо відповіді ШІ з вашими оцінками'
 }
 /** Етапи, де рахунок іде на штуки, а не на відсотки. */
 const COUNTED: AnalysisStage[] = ['vision', 'review']
@@ -57,13 +60,13 @@ function Progress({ run }: { run: AnalysisRun }): ReactNode {
   )
 }
 
-function Problem({ run, onSetup, onContinue, resumable }: { run: AnalysisRun; onSetup: () => void; onContinue: () => void; resumable: boolean }): ReactNode {
+function Problem({ run, onSetup, onContinue, resumable }: { run: AnalysisRun; onSetup: () => void; onContinue: (() => void) | null; resumable: boolean }): ReactNode {
   const { kind, message } = run.problem!
   return (
     <div role="alert" className="border-bad/30 bg-bad/10 flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3">
       <p className="min-w-60 flex-1 select-text">{message}</p>
       {(kind === 'key' || kind === 'region' || kind === 'model') && <Button icon={KeyRound} onClick={onSetup}>{t('Змінити ключ або сервіс')}</Button>}
-      {kind !== 'key' && <Button icon={RefreshCw} onClick={onContinue}>{resumable ? t('Продовжити розбір') : t('Спробувати ще раз')}</Button>}
+      {kind !== 'key' && onContinue && <Button icon={RefreshCw} onClick={onContinue}>{resumable ? t('Продовжити розбір') : t('Спробувати ще раз')}</Button>}
     </div>
   )
 }
@@ -96,6 +99,71 @@ function StartCard({ source, analysis, onStart }: { source: Source; analysis: An
   )
 }
 
+const METRICS: { key: keyof EvalScore; label: TextKey; better: 1 | -1 }[] = [
+  { key: 'missed', label: 'Пропущено вдалих кадрів', better: -1 },
+  { key: 'junk', label: 'Зайвого сміття й влогу', better: -1 },
+  { key: 'cars', label: 'Машини визначено правильно', better: 1 }
+]
+
+/** Наскільки відповіді ШІ з вашими підказками ближчі до ваших оцінок, ніж були. */
+function CalibrationResult({ result, onClose }: { result: Calibration; onClose: () => void }): ReactNode {
+  const percent = (value: number | null): string => (value === null ? '–' : `${value}%`)
+  return (
+    <div className="border-line rounded-lg border px-4 py-3">
+      <div className="flex items-start gap-3">
+        <p className="flex-1 font-medium">{t('Калібрування: перевірено ваших кадрів {0}', result.shots)}</p>
+        <IconButton icon={X} label={t('Закрити')} className="-mt-1 -mr-2" onClick={onClose} />
+      </div>
+      <table className="mt-1.5 w-full max-w-110 text-left tabular-nums">
+        <thead className="text-faint text-xs">
+          <tr>
+            <th className="font-normal" />
+            <th className="w-20 font-normal">{t('Було')}</th>
+            <th className="w-20 font-normal">{t('Стало')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {METRICS.map(({ key, label, better }) => {
+            const [before, after] = [result.before[key], result.after[key]]
+            const change = before === null || after === null ? 0 : Math.sign(after - before) * better
+            return (
+              <tr key={key}>
+                <th className="text-muted py-0.5 font-normal">{t(label)}</th>
+                <td>{percent(before)}</td>
+                <td className={change > 0 ? 'text-ok' : change < 0 ? 'text-bad' : ''}>{percent(after)}</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      <p className="text-faint mt-2 text-xs">{t('Відповіді на ці самі кадри ШІ не підказували. Щоб застосувати навчене до всього відео, натисніть «Розібрати заново».')}</p>
+    </div>
+  )
+}
+
+/** Що ШІ вже знає про смак користувача і скільки місця займає легка копія. */
+function MemoryRow({ analysis, connected, running, onCalibrated }: { analysis: Analysis; connected: boolean; running: boolean; onCalibrated: (result: Calibration) => void }): ReactNode {
+  const { enabled, rules, examples } = useStore((s) => s.memory)
+  const { videoId, proxy } = analysis
+  const calibrate = (): void => void attempt(async () => onCalibrated(await api.calibrate(videoId)))
+  return (
+    <div className="flex flex-wrap items-center gap-x-1 gap-y-1 text-xs">
+      <Button kind="ghost" icon={Brain} className="-ml-2 h-7 px-2 text-xs" onClick={() => openModal({ type: 'aiMemory' })}>
+        {enabled ? t('Моя пам’ять AI: правил {0}, виправлень {1}', rules.filter((r) => r.enabled).length, examples.length) : t('Моя пам’ять AI вимкнена')}
+      </Button>
+      {connected && analysis.finished && (
+        <Button kind="ghost" icon={Target} disabled={running} className="h-7 px-2 text-xs" title={t('1–2 запити: ШІ ще раз дивиться кадри, які ви оцінили, і видно, чи став він точнішим')} onClick={calibrate}>{t('Калібрувати на цьому відео')}</Button>
+      )}
+      {proxy && (
+        <span className="text-faint ml-auto flex items-center tabular-nums">
+          {t('Легка копія: {0}', formatBytes(proxy.bytes))}
+          <IconButton icon={Trash2} label={t('Видалити легку копію')} disabled={running} onClick={() => void attempt(() => api.dropProxy(videoId))} />
+        </span>
+      )}
+    </div>
+  )
+}
+
 /** Вибір запам'ятовується між відео. */
 const startOptions = new EventTarget()
 function setStartOption(key: 'aiReview' | 'aiSensitivity', value: string): void {
@@ -122,7 +190,10 @@ export function AiPanel({ project, source }: { project: Project; source: Source 
   const analysis = useStore((s) => (videoId ? s.analyses[videoId] : null))
   const run = useStore((s) => (videoId ? s.analysisRuns[videoId] : undefined))
   const [setup, setSetup] = useState(false)
+  const [calibration, setCalibration] = useState<Calibration | null>(null)
+  const reviewOpen = useStore((s) => s.openCut === source.id)
   useEffect(() => {
+    setCalibration(null)
     if (videoId) void attempt(() => loadAnalysis(videoId))
   }, [videoId])
 
@@ -134,6 +205,11 @@ export function AiPanel({ project, source }: { project: Project; source: Source 
   const account = ai.accounts.find((a) => a.provider === ai.main)
   const running = Boolean(run?.stage)
   const resumable = Boolean(analysis && !analysis.finished)
+  const progress = running && <Progress run={run!} />
+  // Розбір уже завершено: повторювати немає чого, помилка стосується пошуку за фото, калібрування чи копії.
+  const problem = !running && run?.problem && (
+    <Problem run={run} resumable={resumable} onSetup={() => setSetup(true)} onContinue={analysis?.finished ? null : () => start(false)} />
+  )
   const start = (fresh: boolean): void => {
     const { review, sensitivity } = readOptions()
     // Продовжувати можна лише з тією ж чутливістю, інакше сцени довелося б шукати знову.
@@ -144,7 +220,7 @@ export function AiPanel({ project, source }: { project: Project; source: Source 
     openModal({
       type: 'confirm',
       title: t('Видалити розбір цього відео?'),
-      body: t('Зникнуть знайдені кадри й групи машин. Кліпи та таймкоди залишаться. Новий розбір знову витратить запити.'),
+      body: t('Зникнуть знайдені кадри, групи машин, нарізка й легка копія. Кліпи та таймкоди залишаться. Новий розбір знову витратить запити.'),
       actions: [
         {
           label: t('Видалити'),
@@ -156,6 +232,16 @@ export function AiPanel({ project, source }: { project: Project; source: Source 
         }
       ]
     })
+
+  if (reviewOpen && analysis?.cut?.clips.length) {
+    return (
+      <div className="space-y-3">
+        {progress}
+        {problem}
+        <AiReview key={videoId} project={project} source={source} analysis={analysis} running={running} />
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-3">
@@ -173,13 +259,15 @@ export function AiPanel({ project, source }: { project: Project; source: Source 
         </div>
       )}
       {setup && (connected ? <AiAccountsPanel onDone={() => setSetup(false)} /> : analysis && <AiWizard onDone={() => setSetup(false)} />)}
-      {running && <Progress run={run!} />}
-      {!running && run?.problem && <Problem run={run} resumable={resumable} onSetup={() => setSetup(true)} onContinue={() => start(false)} />}
+      {progress}
+      {problem}
       {connected && !running && !run?.problem && !analysis?.finished && <StartCard source={source} analysis={analysis} onStart={start} />}
+      {analysis?.shots.some((s) => s.verdict) && <MemoryRow analysis={analysis} connected={connected} running={running} onCalibrated={setCalibration} />}
+      {calibration && <CalibrationResult result={calibration} onClose={() => setCalibration(null)} />}
       <div className="bg-card sticky -top-5 z-20 py-2 empty:hidden">
-        <PlayerPanel compact project={project} source={source} error={null} onRetry={() => {}} />
+        <PlayerPanel compact project={project} source={source} error={null} file={analysis?.proxy ? proxyUrl(videoId) : null} onRetry={() => {}} />
       </div>
-      {analysis?.shots.some((s) => s.verdict) && <AiResults key={videoId} project={project} source={source} analysis={analysis} running={running} />}
+      {analysis?.shots.some((s) => s.verdict) && <AiResults key={videoId} source={source} analysis={analysis} running={running} />}
     </div>
   )
 }

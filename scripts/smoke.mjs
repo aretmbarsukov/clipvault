@@ -62,6 +62,9 @@ if (process.platform === 'win32') {
   if (!ai.ok || JSON.stringify(ai).includes(key)) throw new Error('Ключ не підключився або потрапив у вікно')
   if (seenKey !== `Bearer ${key}`) throw new Error('Сервіс отримав не той ключ')
 }
+// Пам'ять правок має пережити закриття застосунку.
+const rule = await page.evaluate(() => window.clipvault.api.saveRule({ id: null, text: 'Тестове правило', enabled: true }))
+if (!rule.ok) throw new Error(rule.error)
 server.close()
 server.closeAllConnections()
 await app.close()
@@ -71,5 +74,6 @@ const saved = JSON.parse(readFileSync(join(dir, 'data', 'projects.json'), 'utf8'
 if (!existsSync(folder)) throw new Error(`Немає папки ${folder}`)
 if (saved.projects[0].sources[0].clips[0].id !== '133000-186000') throw new Error('Таймкоди не збереглися')
 if (process.platform === 'win32' && readFileSync(join(dir, 'data', 'ai.json'), 'utf8').includes(key)) throw new Error('Ключ лежить на диску незашифрованим')
+if (JSON.parse(readFileSync(join(dir, 'data', 'ai_feedback.json'), 'utf8')).rules?.[0]?.text !== 'Тестове правило') throw new Error('Пам’ять ШІ не збереглася')
 if (errors.length) throw new Error(errors.join('\n'))
 console.log('Застосунок працює')

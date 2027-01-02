@@ -1,5 +1,5 @@
 import { t } from '@shared/i18n'
-import { LoaderCircle, Pause, Play, Plus, Repeat, Volume2, VolumeX } from 'lucide-react'
+import { LoaderCircle, Pause, Play, Plus, Repeat } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { detectSupport, type CodecSupport } from '@shared/codecs'
 import { previewUrl } from '@shared/media-url'
@@ -16,6 +16,7 @@ import { Button, IconButton } from '../ui'
 import { ErrorPanel, type PlayerError } from './ErrorPanel'
 import { SegmentList } from './SegmentList'
 import { Timeline, type Range } from './Timeline'
+import { useSound, Volume } from './Volume'
 
 const RATES = [0.5, 1, 1.25, 1.5, 2, 3, 4]
 const EMPTY: Range = { start: null, end: null }
@@ -40,11 +41,6 @@ export function playMoment(source: Source, start: number, end: number): void {
   openPlayer(source.id)
 }
 
-const savedSound = (): { volume: number; muted: boolean } => {
-  const volume = Number(localStorage.getItem('playerVolume') ?? 1)
-  return { volume: volume >= 0 && volume <= 1 ? volume : 1, muted: localStorage.getItem('playerMuted') === '1' }
-}
-
 const rangesOf = ({ buffered }: HTMLVideoElement): [number, number][] =>
   Array.from({ length: buffered.length }, (_, i) => [buffered.start(i), buffered.end(i)])
 
@@ -53,7 +49,7 @@ const compact = 'field h-8 w-auto cursor-pointer py-0 pr-1.5 pl-2'
 /** Після вибору мишею фокус повертаємо сторінці, щоб клавіші плеєра працювали далі. */
 const blur = (event: { currentTarget: HTMLElement }): void => event.currentTarget.blur()
 
-function ActivePlayer({ project, source, compact: small }: { project: Project; source: Source; compact: boolean }): ReactNode {
+function ActivePlayer({ project, source, compact: small, file }: { project: Project; source: Source; compact: boolean; file: string | null }): ReactNode {
   const videoId = source.videoId!
   const key = `${source.id}/${videoId}`
   const video = useRef<HTMLVideoElement>(null)
@@ -71,7 +67,7 @@ function ActivePlayer({ project, source, compact: small }: { project: Project; s
   const [label, setLabel] = useState(memory.get(key)?.label ?? '')
   const [loop, setLoop] = useState(false)
   const [rate, setRate] = useState(1)
-  const [sound, setSound] = useState(savedSound)
+  const [sound, changeSound] = useSound()
   const [copying, setCopying] = useState(false)
   const draft = useRef({ range, label })
   draft.current = { range, label }
@@ -91,8 +87,9 @@ function ActivePlayer({ project, source, compact: small }: { project: Project; s
     )
     setPlayer(created)
     const from = memory.get(key)
+    if (file) created.openFile(file, source.meta?.durationSec ?? null)
     if (from?.stopAt !== undefined) created.playRange(from.time, from.stopAt)
-    else void created.open(useStore.getState().player?.autoplay ?? false)
+    else if (!file) void created.open(useStore.getState().player?.autoplay ?? false)
     // Повернення на вкладку відкриває те саме місце, але не вмикає звук саме.
     useStore.setState((s) => (s.player ? { player: { ...s.player, autoplay: false, request: undefined } } : {}))
 
@@ -116,7 +113,7 @@ function ActivePlayer({ project, source, compact: small }: { project: Project; s
       clearInterval(poll)
       created.dispose()
     }
-  }, [project.id, source.id, key])
+  }, [project.id, source.id, key, file])
 
   const request = useStore((s) => s.player?.request)
   useEffect(() => {
@@ -196,13 +193,6 @@ function ActivePlayer({ project, source, compact: small }: { project: Project; s
     }
     setCopying(false)
   }
-  const changeSound = (next: Partial<typeof sound>): void => {
-    const value = { ...sound, ...next }
-    setSound(value)
-    localStorage.setItem('playerVolume', String(value.volume))
-    localStorage.setItem('playerMuted', value.muted ? '1' : '0')
-  }
-
   const edge = (name: 'start' | 'end', title: string, hint: string, mark: () => void): ReactNode => (
     <span className="flex items-center">
       <Button title={hint} disabled={!ready} onClick={mark} className="rounded-r-none">
@@ -284,23 +274,7 @@ function ActivePlayer({ project, source, compact: small }: { project: Project; s
         <span className="text-faint min-w-0 flex-1 truncate text-xs" title={state?.note ?? undefined}>
           {rate > MAX_AUDIBLE_RATE ? t('На {0}x звук вимкнено', rate) : state?.note}
         </span>
-        <IconButton
-          icon={sound.muted || !sound.volume ? VolumeX : Volume2}
-          label={sound.muted ? t('Увімкнути звук') : t('Вимкнути звук')}
-          className="size-8"
-          onClick={() => changeSound({ muted: !sound.muted })}
-        />
-        <input
-          type="range"
-          min={0}
-          max={1}
-          step={0.05}
-          value={sound.muted ? 0 : sound.volume}
-          aria-label={t('Гучність')}
-          onChange={(event) => changeSound({ volume: Number(event.target.value), muted: false })}
-          onPointerUp={blur}
-          className="h-8 w-20 cursor-pointer accent-[#fafafa]"
-        />
+        <Volume sound={sound} onChange={changeSound} />
         <select
           value={rate}
           aria-label={t('Швидкість')}
@@ -315,21 +289,23 @@ function ActivePlayer({ project, source, compact: small }: { project: Project; s
             <option key={value} value={value} className="bg-raised">{value}x</option>
           ))}
         </select>
-        <select
-          value={quality}
-          aria-label={t('Якість перегляду')}
-          title={ready && state.stream?.height ? t('Якість перегляду. Зараз {0}p, {1} fps', state.stream.height, state.stream.fps) : t('Якість перегляду')}
-          className={compact}
-          onChange={(event) => {
-            const previewQuality = event.target.value as PreviewQuality
-            void attempt(() => updateSettings({ previewQuality }))
-            blur(event)
-          }}
-        >
-          {PREVIEW_QUALITIES.map(({ value, label: text }) => (
-            <option key={value} value={value} className="bg-raised">{text}</option>
-          ))}
-        </select>
+        {!file && (
+          <select
+            value={quality}
+            aria-label={t('Якість перегляду')}
+            title={ready && state.stream?.height ? t('Якість перегляду. Зараз {0}p, {1} fps', state.stream.height, state.stream.fps) : t('Якість перегляду')}
+            className={compact}
+            onChange={(event) => {
+              const previewQuality = event.target.value as PreviewQuality
+              void attempt(() => updateSettings({ previewQuality }))
+              blur(event)
+            }}
+          >
+            {PREVIEW_QUALITIES.map(({ value, label: text }) => (
+              <option key={value} value={value} className="bg-raised">{text}</option>
+            ))}
+          </select>
+        )}
       </div>
 
       {!small && (
@@ -381,11 +357,14 @@ export function PlayerPanel({
   source,
   error,
   compact = false,
+  file = null,
   onRetry
 }: {
   project: Project
   source: Source
   error: PlayerError | null
+  /** Легка копія на диску: грає без жодного запиту до YouTube. */
+  file?: string | null
   /** Лише перегляд, без розмітки: так плеєр показано над результатами AI-розбору. */
   compact?: boolean
   onRetry: () => void
@@ -394,7 +373,7 @@ export function PlayerPanel({
   const [broken, setBroken] = useState(false)
   const thumbnail = source.meta?.thumbnail
   useEffect(() => setBroken(false), [thumbnail])
-  if (active && source.videoId) return <ActivePlayer key={source.videoId} project={project} source={source} compact={compact} />
+  if (active && source.videoId) return <ActivePlayer key={source.videoId} project={project} source={source} compact={compact} file={file} />
   if (compact) return null
   const openAt = (time: number, stopAt?: number): void => {
     memory.set(`${source.id}/${source.videoId}`, { time, range: EMPTY, label: '', stopAt })

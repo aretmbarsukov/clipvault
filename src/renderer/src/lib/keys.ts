@@ -7,6 +7,9 @@ const isTyping = (target: EventTarget | null): boolean =>
   target instanceof HTMLSelectElement ||
   (target instanceof HTMLInputElement && !['checkbox', 'range'].includes(target.type))
 
+/** Поки відкрито вікно, клавіші належать йому. */
+const blocked = (): boolean => useStore.getState().modal !== null || document.querySelector('dialog[open]') !== null
+
 /**
  * Клавіші плеєра. Мають працювати, де б не був фокус після кліку мишею, але не заважати
  * вводу тексту, меню та модальним вікнам. Після Tab пробіл і Enter натискають вибраний елемент.
@@ -16,7 +19,7 @@ export function usePlayerKeys(actions: (shift: boolean) => Record<string, () => 
   useEffect(() => {
     const onPointerDown = (): void => void (tabbing.current = false)
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.ctrlKey || event.altKey || event.metaKey || useStore.getState().modal) return
+      if (event.ctrlKey || event.altKey || event.metaKey || blocked()) return
       if (event.code === 'Tab') return void (tabbing.current = true)
       const { target } = event
       if (isTyping(target) || (target instanceof Element && target.closest('[role=menu]'))) return
@@ -37,5 +40,18 @@ export function usePlayerKeys(actions: (shift: boolean) => Record<string, () => 
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('pointerdown', onPointerDown)
     }
+  })
+}
+
+/** Ctrl+Z скасовує дію, а в полі вводу лишається звичайним скасуванням тексту. */
+export function useUndoKey(undo: () => void): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey || event.altKey || event.shiftKey || event.code !== 'KeyZ' || event.repeat || blocked() || isTyping(event.target)) return
+      event.preventDefault()
+      undo()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
   })
 }

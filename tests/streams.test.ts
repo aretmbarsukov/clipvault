@@ -52,7 +52,7 @@ describe.skipIf(process.platform === 'win32')('потоки для плеєра'
     dir = mkdtempSync(join(tmpdir(), 'clipvault-streams-'))
     ytDlp = join(dir, 'yt-dlp')
     events = []
-    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: ytDlp, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', defaults: DEFAULT_OPTIONS })
+    const settings = (): Settings => ({ language: 'uk', rootDir: join(dir, 'root'), ytDlpPath: ytDlp, ffmpegPath: '', encoder: 'auto', markMode: 'player', previewQuality: '720', cleanProxy: true, defaults: DEFAULT_OPTIONS })
     projects = new Projects([], { file: new JsonFile(join(dir, 'projects.json'), () => {}), emit: (e) => events.push(e), settings, trash: async () => {} })
     videos = new Videos({ settings, log: () => {} })
     proxy = new StreamProxy({ log: () => {} })

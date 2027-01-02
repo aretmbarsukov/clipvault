@@ -1,19 +1,22 @@
 import { t } from '@shared/i18n'
-import { statfs, stat } from 'node:fs/promises'
-import { dirname, isAbsolute } from 'node:path'
+import { readFile, stat, statfs } from 'node:fs/promises'
+import { dirname, isAbsolute, join } from 'node:path'
 import { app, clipboard, dialog, shell, type BrowserWindow } from 'electron'
 import type { AiProvider } from '@shared/ai'
 import type { ApiHandlers } from '@shared/ipc'
 import { QUALITIES, type DeleteMode, type LogLine, type ProjectStatus, type Settings } from '@shared/types'
 import type { AiAccounts } from './ai/accounts'
 import type { Analyzer } from './ai/analyzer'
+import { approveCut, releaseProxies } from './ai/approve'
+import type { MemoryStore } from './ai/memory'
 import { AiError, KEY_PAGES, looksLikeKey } from './ai/providers'
 import { clipPath } from './folders'
+import { writeFileAtomic } from './json-file'
 import type { ClipRef, Projects } from './projects'
 import type { ClipRequest } from './queue'
 import type { DownloadQueue } from './queue'
 import type { Previews } from './previews'
-import { toAnalysisParams, toProvider, toSettings, toStreamRequest } from './sanitize'
+import { toAnalysisParams, toCut, toMark, toProvider, toShotIds, toSettings, toStreamRequest } from './sanitize'
 import type { Streams } from './streams'
 import type { Tasks } from './tasks'
 import type { Capabilities } from './services/capabilities'
@@ -32,6 +35,7 @@ interface Deps {
   streams: Streams
   accounts: AiAccounts
   analyzer: Analyzer
+  memory: MemoryStore
   /** Новий ключ має власні ліміти, старі позначки більше не діють. */
   resetAiLimits: () => void
   /** Завершує процеси й зберігає дані перед виходом. */
@@ -46,11 +50,13 @@ const text = (value: unknown): string => {
   if (typeof value !== 'string') throw new Error(t('Некоректний запит'))
   return value
 }
+/** Тридцять прикладів із кадрами займають близько мегабайта. */
+const MAX_IMPORT = 8_000_000
 const mode = (value: unknown): DeleteMode => (value === 'permanent' ? 'permanent' : 'trash')
 const statuses: ProjectStatus[] = ['active', 'done', 'cleaned']
 
 export function createHandlers(deps: Deps): ApiHandlers {
-  const { projects, queue, settings, tasks, previews, videos, streams, accounts, analyzer } = deps
+  const { projects, queue, settings, tasks, previews, videos, streams, accounts, analyzer, memory } = deps
   const metaRequests = new Map<string, AbortController>()
 
   const requireNoTask = (projectId: string): void => {
@@ -98,7 +104,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
   }
 
   return {
-    getSnapshot: () => ({ task: tasks.state(), update: deps.updater.state(), settings: settings.get(), projects: projects.all(), queue: queue.state(), ai: accounts.status(), analysisRuns: analyzer.runs(), notice: deps.takeNotice() }),
+    getSnapshot: () => ({ task: tasks.state(), update: deps.updater.state(), settings: settings.get(), projects: projects.all(), queue: queue.state(), ai: accounts.status(), analysisRuns: analyzer.runs(), memory: memory.state(), notice: deps.takeNotice() }),
 
     async getDiskInfo() {
       // Кореневої папки може ще не бути: піднімаємося до найближчої наявної.
@@ -288,7 +294,7 @@ export function createHandlers(deps: Deps): ApiHandlers {
     assignShots: (videoId, shotIds, target) =>
       analyzer.assign(
         text(videoId),
-        Array.isArray(shotIds) ? shotIds.filter(Number.isInteger) : [],
+        toShotIds(shotIds),
         target === null ? null : 'key' in target ? { key: text(target.key) } : { label: text(target.label) }
       ),
     async findCarByPhoto(videoId) {
@@ -300,6 +306,40 @@ export function createHandlers(deps: Deps): ApiHandlers {
       const window = deps.window()
       const { canceled, filePaths } = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options))
       return canceled || !filePaths.length ? null : analyzer.findByPhoto(text(videoId), filePaths.slice(0, 3))
+    },
+
+    markShots: (videoId, shotIds, mark) => analyzer.mark(text(videoId), toShotIds(shotIds), toMark(mark)),
+    setCut: (videoId, cut) => analyzer.setCut(text(videoId), toCut(cut)),
+    trimClip: (videoId, clipId, startMs, endMs) => analyzer.trimClip(text(videoId), text(clipId), Number(startMs), Number(endMs)),
+    undoEdit: (videoId) => analyzer.undo(text(videoId)),
+    async approveCut(projectId, sourceId) {
+      requireNoTask(projectId)
+      const refs = await approveCut(projects, analyzer, projectId, sourceId)
+      if (refs.length) return start(projectId, refs)
+      if (settings.get().cleanProxy) await releaseProxies(projects.get(projectId), analyzer)
+      return 0
+    },
+    fetchProxy: (projectId, sourceId) => analyzer.fetchProxy(videoIdOf(projectId, sourceId), projects.get(projectId).options.cookies),
+    dropProxy: (videoId) => analyzer.dropProxy(text(videoId)),
+    proxyStorage: () => analyzer.storage(),
+    clearProxies: () => analyzer.clearProxies(),
+    calibrate: (videoId) => analyzer.calibrate(text(videoId)),
+    setMemoryEnabled: (enabled) => memory.setEnabled(enabled === true),
+    saveRule: (rule) => memory.saveRule({ id: rule.id === null ? null : text(rule.id), text: text(rule.text), enabled: rule.enabled !== false }),
+    forgetMemory: (ids) => memory.remove(Array.isArray(ids) ? ids : []),
+    async exportMemory() {
+      const options: Electron.SaveDialogOptions = { title: t('Зберегти пам’ять ШІ'), defaultPath: join(app.getPath('documents'), 'clipvault-ai-memory.json'), filters: [{ name: 'JSON', extensions: ['json'] }] }
+      const window = deps.window()
+      const { canceled, filePath } = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options))
+      if (canceled || !filePath) return false
+      await writeFileAtomic(filePath, memory.export())
+      return true
+    },
+    async importMemory() {
+      const path = await showDialog({ title: t('Оберіть файл пам’яті ШІ'), properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] })
+      if (!path) return null
+      if ((await stat(path)).size > MAX_IMPORT) throw new Error(t('У цьому файлі немає пам’яті ШІ з ClipVault'))
+      return memory.import(await readFile(path, 'utf8'))
     },
 
     previewCleanup: (ids) => projects.previewCleanup(ids),

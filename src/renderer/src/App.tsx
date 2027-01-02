@@ -5,7 +5,7 @@ import { ProjectView } from './components/ProjectView'
 import { Sidebar } from './components/Sidebar'
 import { Toasts } from './components/Toasts'
 import { Welcome } from './components/Welcome'
-import { addLinks, openModal, startDownloads, useStore } from './store'
+import { addLinks, approveCut, openModal, startDownloads, useStore } from './store'
 
 function useShortcuts(): void {
   useEffect(() => {
@@ -18,7 +18,7 @@ function useShortcuts(): void {
   }, [])
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      const { modal, projects, selectedId, queue } = useStore.getState()
+      const { modal, projects, selectedId, queue, reviewing } = useStore.getState()
       if (!event.ctrlKey || event.altKey || event.shiftKey || event.repeat || modal) return
       // code, а не key: скорочення мають працювати і в українській розкладці.
       if (event.code === 'KeyN') {
@@ -27,7 +27,9 @@ function useShortcuts(): void {
       } else if (event.code === 'Enter' || event.code === 'NumpadEnter') {
         event.preventDefault()
         const project = projects.find((p) => p.id === selectedId)
-        if (project && !queue.remaining[project.id]) void startDownloads(project, 'missing')
+        if (!project || queue.remaining[project.id]) return
+        // Під час перегляду внизу інша головна кнопка, і скорочення натискає саме її.
+        void (reviewing ? approveCut(project.id, reviewing) : startDownloads(project, 'missing'))
       }
     }
     window.addEventListener('keydown', onKeyDown)

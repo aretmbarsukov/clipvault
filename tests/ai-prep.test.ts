@@ -29,6 +29,13 @@ describe('розбір виводу ffmpeg', () => {
     expect(build({ motion: video(20, [5, 5.3, 12]) }).map((s) => [s.startMs, s.endMs])).toEqual([[0, 5000], [5300, 12_000], [12_000, 20_000]])
   })
 
+  it('спалах фар не ділить план навпіл, а короткий уламок між різними планами ділить', () => {
+    const averages = (after: number): string => Array.from({ length: 40 }, (_, i) => `frame:${i} pts:${i} pts_time:${i / 2}\nlavfi.signalstats.YLOW=16\nlavfi.signalstats.YHIGH=160\nlavfi.signalstats.YAVG=${i / 2 < 12 ? 40 : after}\nlavfi.signalstats.UAVG=128\nlavfi.signalstats.VAVG=126`).join('\n')
+    const motion = video(20, [5, 12, 12.1])
+    expect(build({ motion, light: averages(42) }).map((s) => [s.startMs, s.endMs])).toEqual([[0, 5000], [5000, 20_000]])
+    expect(build({ motion, light: averages(70) }).map((s) => [s.startMs, s.endMs])).toEqual([[0, 5000], [5000, 12_000], [12_100, 20_000]])
+  })
+
   it('відео без склейок лишається придатним: довгий план ділиться на частини', () => {
     const shots = build({ motion: video(60, []), light: light(60, () => 150), durationMs: 60_000 })
     expect(shots.length).toBeGreaterThan(1)

@@ -11,7 +11,7 @@ let at = 0
 const shot = (v: Verdict | null, over: Partial<Shot> = {}, length = 4000): Shot => {
   const start = at
   at += length
-  return { id: start / 1000 + 1, startMs: start, endMs: start + length, loudnessDb: -25, peakDb: -12, isSilent: false, lowBandRatio: 0.5, motionScore: 30, blank: false, keyframes: 1, sheetIndex: 0, verdict: v, review: null, manualKey: null, ...over }
+  return { id: start / 1000 + 1, startMs: start, endMs: start + length, loudnessDb: -25, peakDb: -12, isSilent: false, lowBandRatio: 0.5, motionScore: 30, blank: false, keyframes: 1, sheetIndex: 0, verdict: v, review: null, manualKey: null, mark: null, ...over }
 }
 const analysis = (make: () => Shot[], over: Partial<Analysis> = {}): Analysis => {
   at = 0
@@ -19,7 +19,7 @@ const analysis = (make: () => Shot[], over: Partial<Analysis> = {}): Analysis =>
   return {
     version: 1, videoId: 'dQw4w9WgXcQ', params: DEFAULT_PARAMS, durationMs: at, vertical: false, hasAudio: true, shots, sheets: 1, doneSheets: [0],
     cars: [{ key: 'g80', label: 'Чорна BMW M3 G80', model: 'BMW M3 G80', color: 'чорний' }, { key: 'f82', label: 'Чорна BMW M4 F82', model: 'BMW M4 F82', color: 'black' }, { key: 'rs6', label: 'Сіра Audi RS6', model: 'Audi RS6', color: 'grey' }],
-    aliases: {}, merged: true, reviewed: [], finished: true, ...over
+    aliases: {}, merged: true, reviewed: [], finished: true, cut: null, proxy: null, ...over
   }
 }
 const ids = (a: Analysis, filter: Partial<Filter>): number[][] => filterMoments(a, { ...DEFAULT_FILTER, ...filter }).map((m) => m.shots.map((s) => s.id))

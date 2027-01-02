@@ -58,6 +58,16 @@ export interface Verdict {
   shortNote: string
 }
 
+/** Чому кадр викинули. Один клік, і причина йде в пам'ять ШІ. */
+export const REASONS = ['vlog', 'boring', 'blurry', 'wrong_car', 'people'] as const
+export type Reason = (typeof REASONS)[number]
+
+/** Рішення людини про кадр. Має пріоритет над відповіддю моделі. */
+export interface Mark {
+  kind: 'kept' | 'top' | 'dropped'
+  reason: Reason | null
+}
+
 export interface Shot {
   id: number
   /** Справжні межі сцени, без внутрішнього відступу. */
@@ -80,6 +90,24 @@ export interface Shot {
   review: 'confirmed' | 'doubt' | null
   /** Група, яку вибрали вручну. Має пріоритет над відповіддю моделі. */
   manualKey: string | null
+  mark: Mark | null
+}
+
+export interface CutClip {
+  /** Номери сцен через дефіс, тож той самий момент завжди має той самий id. */
+  id: string
+  shotIds: number[]
+  startMs: number
+  endMs: number
+}
+
+/** Чорнова нарізка: те, що переглядають і підганяють до скачування. */
+export interface Cut {
+  clips: CutClip[]
+  /** Ручні межі переживають зміну фільтрів. */
+  trims: Record<string, { startMs: number; endMs: number }>
+  /** Таймкоди, які затвердили й відправили на скачування. */
+  approved: string[] | null
 }
 
 export interface Car {
@@ -105,9 +133,12 @@ export interface Analysis {
   merged: boolean
   reviewed: number[]
   finished: boolean
+  cut: Cut | null
+  /** Легка копія 480p для перегляду. null: прибрана, її можна завантажити знову без запитів до ШІ. */
+  proxy: { file: string; bytes: number } | null
 }
 
-export type AnalysisStage = 'proxy' | 'scenes' | 'frames' | 'vision' | 'merge' | 'review' | 'photo'
+export type AnalysisStage = 'proxy' | 'scenes' | 'frames' | 'vision' | 'merge' | 'review' | 'photo' | 'calibrate'
 
 /** key: ключ не діє; quota: добовий ліміт; region: сервіс недоступний у країні; video: YouTube не віддав відео. */
 export type AiProblemKind = 'key' | 'quota' | 'region' | 'model' | 'network' | 'busy' | 'video' | 'other'
@@ -131,9 +162,68 @@ export interface PhotoMatch {
   note: string
 }
 
+// ---------- Пам'ять правок ----------
+
+export const MAX_EXAMPLES = 30
+export const MAX_RULES = 20
+export const MAX_RULE_LENGTH = 200
+
+export interface MemoryRule {
+  id: string
+  text: string
+  enabled: boolean
+}
+
+/** Одна правка людини: що сказала модель і що було насправді. */
+export interface MemoryExample {
+  id: string
+  at: number
+  videoId: string
+  shotId: number
+  /** top: сподобалось; dropped: викинуто з причиною; car: модель помилилась машиною. */
+  kind: 'top' | 'dropped' | 'car'
+  reason: Reason | null
+  /** Що модель думала про кадр. */
+  aiCar: string
+  shotType: ShotType
+  angle: Angle
+  hypeScore: number
+  note: string
+  /** Правильна машина для kind: 'car'. */
+  car: string
+  /** JPEG ~320 px у base64. */
+  crop: string | null
+}
+
+export interface AiMemory {
+  enabled: boolean
+  rules: MemoryRule[]
+  /** Від найновішого. */
+  examples: MemoryExample[]
+}
+
+/** Відсотки; null, якщо порівнювати нема з чим. */
+export interface EvalScore {
+  /** Скільки вдалих кадрів модель відкинула або недооцінила. */
+  missed: number | null
+  /** Скільки серед узятого моделлю виявилось сміттям. */
+  junk: number | null
+  /** Скільки кадрів опинилося в правильній групі машин. */
+  cars: number | null
+}
+
+export interface Calibration {
+  shots: number
+  /** Відповіді, збережені під час розбору. */
+  before: EvalScore
+  /** Нові відповіді, вже з пам'яттю правок. */
+  after: EvalScore
+}
+
 const SECONDS_PER_TILE = 6
 /** Приблизно, доки сцени ще не пораховано. */
 export const estimateRequests = (durationSec: number, review: boolean): number =>
   Math.max(1, Math.ceil(durationSec / SECONDS_PER_TILE / 16)) + 1 + (review ? 4 : 0)
 
+export const proxyUrl = (videoId: string): string => `clipvault-media://media/proxy/${videoId}`
 export const keyframeUrl = (videoId: string, shotId: number, index = 0): string => `clipvault-media://media/keyframe/${videoId}/${shotId}/${index}`

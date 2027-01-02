@@ -1,4 +1,4 @@
-import type { AiStatus, Analysis, AnalysisRun } from './ai'
+import type { AiMemory, AiStatus, Analysis, AnalysisRun } from './ai'
 import type { CodecSupport } from './codecs'
 
 export type Quality = '2160' | '1440' | '1080' | 'best'
@@ -48,6 +48,8 @@ export interface Settings {
   encoder: EncoderChoice
   markMode: MarkMode
   previewQuality: PreviewQuality
+  /** Прибирати легку копію, щойно вся затверджена нарізка скачалася. */
+  cleanProxy: boolean
   defaults: DownloadOptions
 }
 
@@ -194,6 +196,7 @@ export interface AppSnapshot {
   queue: QueueState
   ai: AiStatus
   analysisRuns: AnalysisRun[]
+  memory: AiMemory
   /** Повідомлення про відновлення даних, якщо файл було пошкоджено. */
   notice: string | null
 }
@@ -239,6 +242,7 @@ export type AppEvent =
   | { type: 'preview'; videoId: string; percent: number }
   | { type: 'analysis'; analysis: Analysis }
   | { type: 'analysisRun'; run: AnalysisRun }
+  | { type: 'memory'; memory: AiMemory }
   | { type: 'log'; lines: LogLine[] }
   | { type: 'toast'; kind: 'success' | 'error' | 'info'; message: string }
 

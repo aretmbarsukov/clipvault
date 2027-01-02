@@ -1,15 +1,19 @@
 import { t, type TextKey } from '@shared/i18n'
-import { Check, CircleHelp, Ellipsis, ImagePlus, Layers, ListPlus, Plus, RotateCcw, Tag, Volume2, X } from 'lucide-react'
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { keyframeUrl, type Analysis, type Shot, type ShotType } from '@shared/ai'
-import { carKey, DEFAULT_FILTER, filterMoments, groupCars, isUsable, loudShots, momentLines, type CarGroup, type Filter, type Moment, type Preset } from '@shared/ai-filter'
-import { appendLines } from '@shared/timecode-tools'
+import { Clapperboard, ImagePlus, Undo2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { Analysis, Cut, Mark } from '@shared/ai'
+import { DEFAULT_FILTER, filterMoments, groupCars, isUsable, loudShots, type Filter, type Moment, type Preset } from '@shared/ai-filter'
+import { buildCut, soundBadge } from '@shared/cut'
 import { formatTime } from '@shared/timecodes'
-import type { Project, Source } from '@shared/types'
+import type { Source } from '@shared/types'
 import { api } from '../../lib/api'
-import { attempt, editTimecodes, toast } from '../../store'
+import { useUndoKey } from '../../lib/keys'
+import { attempt, toast, useStore } from '../../store'
 import { playMoment } from '../player/PlayerPanel'
-import { Button, IconButton, Menu, Modal, Toggle } from '../ui'
+import { Button, Toggle } from '../ui'
+import { CarPicker } from './CarPicker'
+import { ClipCard, type CardActions } from './ClipCard'
+import { WhyPanel } from './WhyPanel'
 
 const PRESETS: { value: Preset; label: TextKey; hint: TextKey }[] = [
   { value: 'all', label: 'Усі машини', hint: 'Усі кадри з машинами без розмов' },
@@ -18,16 +22,6 @@ const PRESETS: { value: Preset; label: TextKey; hint: TextKey }[] = [
   { value: 'exhaust', label: 'Звук вихлопу', hint: 'Перегазовки й сцени, помітно гучніші за решту відео' },
   { value: 'top', label: 'Топ моментів', hint: 'Найсильніші кадри без повторів' }
 ]
-const TYPES: Record<ShotType, TextKey> = {
-  drift_action: 'дрифт',
-  rolling: 'їзда',
-  exhaust_rev: 'вихлоп',
-  static_beauty: 'статика',
-  detail_closeup: 'деталь',
-  interior: 'салон',
-  talking_vlog: 'влог',
-  other: 'інше'
-}
 const PAGE = 60
 
 /** Фільтри переживають перемикання вкладок. */
@@ -48,124 +42,21 @@ function Range({ label, value, min, max, step = 1, text, onChange }: { label: st
   )
 }
 
-const sound = (shot: Shot): string =>
-  shot.isSilent
-    ? t('без звуку')
-    : [
-        t('гучність {0} dB, пік {1} dB', shot.loudnessDb, shot.peakDb),
-        shot.lowBandRatio === null ? null : t('низи мотора {0}%', Math.round(shot.lowBandRatio * 100))
-      ].filter(Boolean).join(', ')
-
-const Card = memo(function Card({
-  videoId,
-  moment,
-  loud,
-  groups,
-  onPlay,
-  onAdd,
-  onAssign
-}: {
-  videoId: string
-  moment: Moment
-  loud: boolean
-  groups: CarGroup[]
-  onPlay: (moment: Moment) => void
-  onAdd: (moment: Moment) => void
-  onAssign: (moment: Moment, target: { key: string } | 'new' | null) => void
-}): ReactNode {
-  const { best, car, shots } = moment
-  const { verdict } = best
-  const review = shots.some((s) => s.review === 'doubt') ? 'doubt' : best.review
-  const manual = shots.some((s) => s.manualKey !== null)
-  const title = !verdict ? (best.blank ? t('Порожній кадр') : t('Не розпізнано')) : verdict.isTalkingOrVlog ? t('Влог') : (car?.label ?? t('Без машини'))
-  return (
-    <li className="border-line bg-bg group relative scroll-mt-[calc(26vh+11rem)] scroll-mb-3 rounded-lg border">
-      <button
-        type="button"
-        onClick={({ currentTarget }) => {
-          onPlay(moment)
-          // Плеєр відкривається над картками й зсуває їх, тож повертаємо натиснуту на екран.
-          setTimeout(() => currentTarget.parentElement?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 100)
-        }}
-        title={[sound(best), t('рух {0}', best.motionScore)].join(' · ')}
-        className="block w-full text-left"
-      >
-        <span className="bg-raised relative block aspect-video overflow-hidden rounded-t-lg">
-          {best.keyframes > 0 && <img src={keyframeUrl(videoId, best.id, Math.floor((best.keyframes - 1) / 2))} alt="" loading="lazy" className="size-full object-contain" />}
-          <span className="absolute bottom-1.5 left-1.5 rounded bg-black/75 px-1.5 text-[11px] tabular-nums">
-            {formatTime(Math.floor(moment.startMs / 1000) * 1000)}{' · '}{t('{0} с', ((moment.endMs - moment.startMs) / 1000).toFixed(1))}
-          </span>
-          <span className="absolute top-1.5 left-1.5 flex gap-1">
-            {loud && (
-              <span className="bg-warn flex items-center gap-1 rounded px-1.5 text-[11px] font-medium text-black">
-                <Volume2 size={11} aria-hidden />
-                {verdict?.shotType === 'exhaust_rev' ? t('вихлоп') : t('гучно')}
-              </span>
-            )}
-            {shots.length > 1 && (
-              <span className="flex items-center gap-1 rounded bg-black/75 px-1.5 text-[11px] tabular-nums">
-                <Layers size={11} aria-hidden />
-                {shots.length}
-              </span>
-            )}
-          </span>
-          {verdict && <span className={`absolute right-1.5 bottom-1.5 rounded px-1.5 text-[11px] font-semibold tabular-nums ${verdict.hypeScore >= 7 ? 'bg-fg text-bg' : 'bg-black/75'}`}>{verdict.hypeScore}</span>}
-        </span>
-        <span className="block px-2.5 pt-2 pb-2.5">
-          <span className="flex items-center gap-1.5 pr-14">
-            <span className="truncate font-medium">{title}</span>
-            {manual && <Tag size={12} className="text-muted shrink-0" aria-label={t('Групу вибрано вручну')} />}
-          </span>
-          <span className="text-faint mt-0.5 flex items-center gap-1.5 text-xs">
-            {review === 'confirmed' && <Check size={12} className="text-ok shrink-0" aria-label={t('підтверджено')} />}
-            {review === 'doubt' && <CircleHelp size={12} className="text-warn shrink-0" aria-label={t('варто глянути')} />}
-            <span className="truncate">{verdict ? [t(TYPES[verdict.shotType]), verdict.shortNote].filter(Boolean).join(' · ') : t('ШІ не дав відповіді')}</span>
-          </span>
-        </span>
-      </button>
-      <span className="absolute right-1 bottom-7.5 flex">
-        <IconButton icon={Plus} label={t('Додати цей момент')} onClick={() => onAdd(moment)} />
-        <Menu
-          trigger={(toggle, open) => <IconButton icon={Ellipsis} label={t('Змінити групу')} aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
-          items={[
-            ...groups.slice(0, 10).map((g) => ({ label: g.label, checked: g.key === car?.key, onSelect: () => onAssign(moment, { key: g.key }) })),
-            { label: t('Інша машина…'), icon: Tag, onSelect: () => onAssign(moment, 'new') },
-            ...(manual ? [{ label: t('Повернути відповідь ШІ'), icon: RotateCcw, onSelect: () => onAssign(moment, null) }] : [])
-          ]}
-        />
-      </span>
-    </li>
-  )
-})
-
-function NewGroup({ onSave, onClose }: { onSave: (label: string) => void; onClose: () => void }): ReactNode {
-  const [label, setLabel] = useState('')
-  return (
-    <Modal
-      title={t('Інша машина')}
-      onClose={onClose}
-      width={380}
-      footer={<Button kind="primary" disabled={!label.trim()} onClick={() => onSave(label)}>{t('Зберегти')}</Button>}
-    >
-      <form
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (label.trim()) onSave(label)
-        }}
-      >
-        <input autoFocus value={label} maxLength={60} placeholder="BMW M4 F82" aria-label={t('Назва машини')} onChange={(event) => setLabel(event.target.value)} className="field" />
-      </form>
-    </Modal>
-  )
+const titleOf = (moment: Moment): string => {
+  const { verdict, blank } = moment.best
+  if (!verdict) return blank ? t('Порожній кадр') : t('Не розпізнано')
+  return moment.car?.label ?? (verdict.isTalkingOrVlog ? t('Влог') : t('Без машини'))
 }
 
-export function AiResults({ project, source, analysis, running }: { project: Project; source: Source; analysis: Analysis; running: boolean }): ReactNode {
+export function AiResults({ source, analysis, running }: { source: Source; analysis: Analysis; running: boolean }): ReactNode {
   const { videoId } = analysis
   const [filter, setFilter] = useState<Filter>(() => memory.get(videoId) ?? DEFAULT_FILTER)
   const [limit, setLimit] = useState(PAGE)
   const [tuning, setTuning] = useState(false)
   const [searching, setSearching] = useState(false)
-  const [renaming, setRenaming] = useState<Moment | null>(null)
+  const [picking, setPicking] = useState<Moment | null>(null)
+  const [why, setWhy] = useState<number[] | null>(null)
+  const list = useRef<HTMLUListElement>(null)
   const change = (patch: Partial<Filter>): void => {
     const next = { ...filter, ...patch }
     memory.set(videoId, next)
@@ -182,31 +73,60 @@ export function AiResults({ project, source, analysis, running }: { project: Pro
   const rejected = analysis.shots.filter((s) => !isUsable(s) && (s.verdict || s.blank || analysis.finished)).length
   const totalMs = moments.reduce((sum, m) => sum + m.endMs - m.startMs, 0)
   const isRejected = filter.car === 'rejected'
+  const inCut = analysis.cut?.clips.length ?? 0
 
   // Групу могли об'єднати з іншою, поки вона була вибрана.
   useEffect(() => {
     if (!['all', 'multi', 'rejected'].includes(filter.car) && !groups.some((g) => g.key === filter.car)) change({ car: 'all' })
   })
 
-  const actions = useRef({ add: (_: Moment[]) => {}, play: (_: Moment) => {}, assign: (_: Moment, __: { key: string } | 'new' | null) => {} })
-  actions.current = {
-    add: (list) => {
-      const lines = momentLines(analysis, list, source.timecodes)
-      if (!lines.length) return toast(t('Ці моменти вже є в списку кліпів'), 'info')
-      void editTimecodes(project.id, source, (text) => appendLines(text, lines)).then((ok) => ok && toast(t('Додано в список кліпів: {0}', lines.length)))
+  const openReview = (cut: Cut): Promise<boolean> =>
+    attempt(async () => {
+      await api.setCut(videoId, cut)
+      useStore.setState({ openCut: source.id })
+    })
+  const latest = {
+    play: (moment: Moment) => playMoment(source, moment.startMs / 1000, moment.endMs / 1000),
+    mark: (moment: Moment, kind: Mark['kind'] | null) => attempt(() => api.markShots(videoId, moment.shots.map((s) => s.id), kind && { kind, reason: null })),
+    drop: (moment: Moment) => {
+      setWhy(moment.shots.map((s) => s.id))
+      void latest.mark(moment, 'dropped')
     },
-    play: (moment) => playMoment(source, moment.startMs / 1000, moment.endMs / 1000),
-    assign: (moment, target) => (target === 'new' ? setRenaming(moment) : void attempt(() => api.assignShots(videoId, moment.shots.map((s) => s.id), target)))
+    add: (moment: Moment) => {
+      const { cut } = analysis
+      const [clip] = buildCut([moment], cut).clips
+      if (!clip || cut?.clips.some((c) => c.id === clip.id)) return toast(t('Цей момент уже в нарізці'), 'info')
+      const clips = [...(cut?.clips ?? []), clip]
+      void attempt(() => api.setCut(videoId, { clips, trims: cut?.trims ?? {}, approved: null }), t('Додано в нарізку. Кліпів у ній: {0}', clips.length))
+    }
   }
-  // Сталі функції: інакше кожен рух повзунка перемальовував би сотні карток.
-  const handlers = useMemo(
-    () => ({
-      onPlay: (moment: Moment) => actions.current.play(moment),
-      onAdd: (moment: Moment) => actions.current.add([moment]),
-      onAssign: (moment: Moment, target: { key: string } | 'new' | null) => actions.current.assign(moment, target)
-    }),
-    []
-  )
+  const current = useRef({ ...latest, moments })
+  current.current = { ...latest, moments }
+  const actions = useMemo<CardActions>(() => {
+    const own = (action: (moment: Moment) => void) => (id: string): void => {
+      const moment = current.current.moments.find((m) => m.id === id)
+      if (moment) action(moment)
+    }
+    return {
+      play: own((moment) => {
+        current.current.play(moment)
+        // Плеєр відкривається над картками й зсуває їх, тож повертаємо натиснуту на екран.
+        setTimeout(() => list.current?.querySelector(`[data-moment="${CSS.escape(moment.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 100)
+      }),
+      top: own((moment) => void current.current.mark(moment, moment.shots.some((s) => s.mark?.kind === 'top') ? null : 'top')),
+      drop: own((moment) => current.current.drop(moment)),
+      restore: own((moment) => void current.current.mark(moment, 'kept')),
+      car: own(setPicking),
+      add: own((moment) => current.current.add(moment))
+    }
+  }, [])
+  const undo = (): void => {
+    setWhy(null)
+    void attempt(async () => {
+      if (!(await api.undoEdit(videoId))) toast(t('Більше нічого скасовувати'), 'info')
+    })
+  }
+  useUndoKey(undo)
 
   const findByPhoto = async (): Promise<void> => {
     setSearching(true)
@@ -286,35 +206,40 @@ export function AiResults({ project, source, analysis, running }: { project: Pro
         {!isRejected && <Toggle label={t('Об’єднувати сусідні кадри однієї машини')} checked={filter.join} onChange={(join) => change({ join })} />}
       </div>
       {!isRejected && (
-        <div className="bg-raised flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg px-3 py-2.5">
-          <Button kind="primary" icon={ListPlus} disabled={!moments.length} onClick={() => actions.current.add(moments)}>{t('Додати відфільтровані в список кліпів ({0})', moments.length)}</Button>
-          <Toggle
-            label={t('Розкладати по підпапках за моделлю машини')}
-            checked={project.options.carFolders}
-            onChange={(carFolders) => void attempt(() => api.updateOptions(project.id, { carFolders }))}
-          />
+        <div className="bg-raised flex flex-wrap items-center gap-2 rounded-lg px-3 py-2.5">
+          <Button kind="primary" icon={Clapperboard} disabled={!moments.length} onClick={() => void openReview(buildCut(moments, analysis.cut))}>{t('Перегляд і відбір ({0})', moments.length)}</Button>
+          {inCut > 0 && <Button icon={Undo2} onClick={() => useStore.setState({ openCut: source.id })}>{t('Повернутися до нарізки ({0})', inCut)}</Button>}
+          <span className="text-faint min-w-40 flex-1 text-xs">{t('Нічого не качається, доки ви не затвердите нарізку')}</span>
         </div>
       )}
 
       {moments.length ? (
-        <ul aria-label={t('Знайдені моменти')} className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3">
+        <ul ref={list} aria-label={t('Знайдені моменти')} className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3">
           {moments.slice(0, limit).map((moment) => (
-            <Card key={moment.id} videoId={videoId} moment={moment} loud={moment.shots.some((s) => loud.has(s.id)) && carKey(analysis, moment.best) !== null} groups={groups} {...handlers} />
+            <ClipCard
+              key={moment.id}
+              id={moment.id}
+              videoId={videoId}
+              best={moment.best}
+              count={moment.shots.length}
+              startMs={moment.startMs}
+              endMs={moment.endMs}
+              title={titleOf(moment)}
+              mark={moment.best.mark}
+              sound={soundBadge(moment.best, loud.has(moment.best.id))}
+              doubt={moment.shots.some((s) => s.review === 'doubt')}
+              manual={moment.shots.some((s) => s.manualKey !== null)}
+              rejected={isRejected}
+              actions={actions}
+            />
           ))}
         </ul>
       ) : (
         <p className="text-faint py-6 text-center">{running ? t('Кадри з’являться тут, щойно ШІ їх перегляне') : t('Нічого не підходить. Спробуйте інший пресет або послабте фільтри.')}</p>
       )}
       {moments.length > limit && <Button className="w-full" onClick={() => setLimit(limit + PAGE * 2)}>{t('Показати ще {0}', moments.length - limit)}</Button>}
-      {renaming && (
-        <NewGroup
-          onClose={() => setRenaming(null)}
-          onSave={(label) => {
-            void attempt(() => api.assignShots(videoId, renaming.shots.map((s) => s.id), { label }))
-            setRenaming(null)
-          }}
-        />
-      )}
+      {why && <WhyPanel videoId={videoId} shotIds={why} onUndo={undo} onClose={() => setWhy(null)} />}
+      {picking && <CarPicker analysis={analysis} shotIds={picking.shots.map((s) => s.id)} current={picking.car?.key ?? null} onClose={() => setPicking(null)} />}
     </div>
   )
 }

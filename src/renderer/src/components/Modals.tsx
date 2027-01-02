@@ -5,11 +5,12 @@ import { shiftTimecodes } from '@shared/timecode-tools'
 import { CHANGELOG } from '../changelog'
 import { api } from '../lib/api'
 import { allClips, errorText, files, formatBytes } from '../lib/format'
-import { checkEnvironment, closeModal, editTimecodes, openModal, selectProject, toast, updateSettings, useStore, type ModalState } from '../store'
+import { attempt, checkEnvironment, closeModal, editTimecodes, openModal, selectProject, toast, updateSettings, useStore, type ModalState } from '../store'
+import { AiMemoryModal, AiMemorySection } from './ai/AiMemory'
 import { EnvironmentList } from './Environment'
 import { ClipModal } from './ClipModal'
 import { OptionsForm } from './Options'
-import { Button, FolderField, Modal, Select } from './ui'
+import { Button, FolderField, Modal, Select, Toggle } from './ui'
 
 /** Дія всередині модального вікна: блокує повторні натискання та показує помилку на місці. */
 function useAction(): { pending: boolean; error: string | null; perform: (action: () => unknown) => Promise<void> } {
@@ -63,7 +64,7 @@ function NewProjectModal(): ReactNode {
       <form id="new-project" onSubmit={submit} className="space-y-4">
         <label className="block">
           <span className="text-muted mb-1.5 block text-xs">{t('Назва')}</span>
-          <input autoFocus value={name} maxLength={120} onChange={(event) => setName(event.target.value)} className="field" />
+          <input data-autofocus value={name} maxLength={120} onChange={(event) => setName(event.target.value)} className="field" />
         </label>
         <label className="block">
           <span className="text-muted mb-1.5 block text-xs">{t('Нотатка, необов’язково')}</span>
@@ -290,6 +291,9 @@ function SettingsModal(): ReactNode {
         />
       </div>
 
+      <h3 className="mt-7 mb-3 font-medium">{t('Моя пам’ять AI')}</h3>
+      <AiMemorySection />
+
       <h3 className="mt-7 mb-3 font-medium">{t('Кодування відео')}</h3>
       <Select
         label={t('Енкодер H.264')}
@@ -318,6 +322,16 @@ function SettingsModal(): ReactNode {
         >{t('Очистити всі завершені')}</Button>
       </div>
 
+      <div className="mt-4">
+        <Toggle
+          label={t('Прибирати легку копію після скачування нарізки')}
+          hint={t('Копія 480p для перегляду нарізки видаляється, щойно всі затверджені кліпи на диску.')}
+          checked={draft.cleanProxy}
+          onChange={(cleanProxy) => patch({ cleanProxy })}
+        />
+      </div>
+      <ProxyRow />
+
       <h3 className="mt-7 mb-3 font-medium">{t('Завантаження у нових проєктах')}</h3>
       <OptionsForm value={draft.defaults} onChange={(value) => patch({ defaults: { ...draft.defaults, ...value } })} />
 
@@ -325,6 +339,18 @@ function SettingsModal(): ReactNode {
       <UpdateRow />
       <ErrorText text={error} />
     </Modal>
+  )
+}
+
+function ProxyRow(): ReactNode {
+  const [storage, setStorage] = useState<{ videos: number; bytes: number } | null>(null)
+  const refresh = (): Promise<boolean> => attempt(async () => setStorage(await api.proxyStorage()))
+  useEffect(() => void refresh(), [])
+  return (
+    <div className="mt-4 flex min-h-8 items-center justify-between gap-4">
+      <p className="text-muted tabular-nums">{storage?.videos ? t('Легкі копії: відео {0}, {1}', storage.videos, formatBytes(storage.bytes)) : t('Легких копій на диску немає')}</p>
+      <Button disabled={!storage?.videos} onClick={() => void attempt(() => api.clearProxies()).then(refresh)}>{t('Очистити копії')}</Button>
+    </div>
   )
 }
 
@@ -460,6 +486,8 @@ export function Modals(): ReactNode {
       return <ClipModal key={modal.clipId} {...modal} />
     case 'shift':
       return <ShiftModal {...modal} />
+    case 'aiMemory':
+      return <AiMemoryModal />
     case 'whatsNew':
       return <WhatsNewModal />
     case 'confirm':

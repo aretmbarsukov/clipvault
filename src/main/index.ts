@@ -1,12 +1,14 @@
 import { setLanguage, t } from '@shared/i18n'
 import { join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, session, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, safeStorage, session, shell, type MenuItemConstructorOptions } from 'electron'
 import { CHANNEL_PREFIX, CHANNELS, EVENT_CHANNEL, type Result } from '@shared/ipc'
 import { DEFAULT_OPTIONS, type AppEvent, type LogLine, type Settings } from '@shared/types'
 import { carFolderFor } from '@shared/ai-filter'
 import { AiAccounts } from './ai/accounts'
 import { Analyzer } from './ai/analyzer'
+import { releaseProxies } from './ai/approve'
 import { AiClient } from './ai/client'
+import { MemoryStore } from './ai/memory'
 import type { Http } from './ai/providers'
 import { AppError } from './errors'
 import { clipPath, removeTemp } from './folders'
@@ -100,6 +102,13 @@ function createWindow(): void {
   else void window.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
+/** Кадр 320 px для пам'яті правок: досить, щоб упізнати кузов, і замало, щоб роздути файл. */
+async function thumb(path: string): Promise<string | null> {
+  const image = nativeImage.createFromPath(path)
+  if (image.isEmpty()) return null
+  return image.resize(image.getAspectRatio() < 1 ? { height: 320 } : { width: 320 }).toJPEG(72).toString('base64')
+}
+
 async function start(): Promise<void> {
   const dataDir = app.getPath('userData')
   const reportSaveError = (error: Error): void =>
@@ -116,6 +125,7 @@ async function start(): Promise<void> {
     encoder: 'auto',
     markMode: 'player',
     previewQuality: '720',
+    cleanProxy: true,
     defaults: DEFAULT_OPTIONS
   })
   setLanguage(settings.language)
@@ -136,8 +146,10 @@ async function start(): Promise<void> {
   const http: Http = (url, init) => net.fetch(url, { ...init, credentials: 'omit' })
   const accounts = new AiAccounts({ path: join(dataDir, 'ai.json'), vault: safeStorage, http, onError: reportSaveError })
   await accounts.load()
+  const memory = new MemoryStore({ path: join(dataDir, 'ai_feedback.json'), emit: (next) => emit({ type: 'memory', memory: next }), onError: reportSaveError })
+  if ((await memory.load()).recovered) notice ??= t('Файл пам’яті ШІ було пошкоджено. Його копія лежить поруч, відновлено попередній стан')
   const client = new AiClient({ http, log: (text) => log({ text: `[${t('ШІ')}] ${text}`, transient: false }), onWait: (until) => analyzer.waiting(until) })
-  const analyzer: Analyzer = new Analyzer({ dir: join(dataDir, 'ai'), settings: () => settings, client, credentials: (role) => accounts.credentials(role), emit, log })
+  const analyzer: Analyzer = new Analyzer({ dir: join(dataDir, 'ai'), settings: () => settings, client, credentials: (role) => accounts.credentials(role), memory, thumb, emit, log })
   void analyzer.prune()
 
   const queue = new DownloadQueue({
@@ -154,6 +166,8 @@ async function start(): Promise<void> {
       const name = projects.all().find((p) => p.id === projectId)?.name ?? ''
       const message = failed ? t('{0}: готово {1}, з помилкою {2}', name, done, failed) : t('{0}: усі кліпи завантажено ({1})', name, done)
       emit({ type: 'toast', kind: failed ? 'error' : 'success', message })
+      const project = projects.all().find((p) => p.id === projectId)
+      if (project && settings.cleanProxy) void releaseProxies(project, analyzer).catch(() => {})
       if (window && !window.isFocused() && Notification.isSupported()) new Notification({ title: 'ClipVault', body: message }).show()
     }
   })
@@ -173,13 +187,14 @@ async function start(): Promise<void> {
   releaseStreams = () => streams.releaseAll()
   serveMedia(([kind, ...ids]) => {
     if (kind === 'keyframe') return analyzer.keyframePath(ids[0] ?? '', Number(ids[1]), Number(ids[2]))
+    if (kind === 'proxy') return analyzer.proxyPath(ids[0] ?? '')
     if (kind === 'preview') return previews.path(ids[0] ?? '')
     const found = projects.findClip(ids[0] ?? '', { sourceId: ids[1] ?? '', clipId: ids[2] ?? '' })
     return found?.clip.fileName ? clipPath(found.project, found.clip.fileName) : null
   })
   shutdown = async () => {
     await Promise.all([queue.stop(), tasks.cancel(), previews.cancel(), videos.cancelAll(), streams.close(), analyzer.stop()])
-    await Promise.all([accounts.flush(), settingsFile.flush(), projectsFile.flush()])
+    await Promise.all([accounts.flush(), analyzer.flush(), memory.flush(), settingsFile.flush(), projectsFile.flush()])
   }
 
   const updater = new Updater((update) => emit({ type: 'update', update }))
@@ -191,6 +206,7 @@ async function start(): Promise<void> {
     streams,
     accounts,
     analyzer,
+    memory,
     resetAiLimits: () => client.reset(),
     async prepareQuit() {
       // Інсталятор уже чекатиме на вихід, тому зберегти все треба до його запуску.

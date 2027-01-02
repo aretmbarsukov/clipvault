@@ -25,7 +25,7 @@ export function serveMedia(resolvePath: (parts: string[]) => string | null): voi
       return new Response(Readable.toWeb(createReadStream(path, { start, end })) as ReadableStream, {
         status: range ? 206 : 200,
         headers: {
-          'Content-Type': path.endsWith('.jpg') ? 'image/jpeg' : 'video/mp4',
+          'Content-Type': path.endsWith('.jpg') ? 'image/jpeg' : path.endsWith('.webm') ? 'video/webm' : 'video/mp4',
           'Accept-Ranges': 'bytes',
           'Cache-Control': 'no-store',
           'Content-Length': String(end - start + 1),

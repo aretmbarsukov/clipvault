@@ -1,6 +1,6 @@
 import { setLanguage, t } from '@shared/i18n'
 import { create } from 'zustand'
-import type { AiStatus, Analysis, AnalysisRun } from '@shared/ai'
+import type { AiMemory, AiStatus, Analysis, AnalysisRun } from '@shared/ai'
 import type { AppEvent, Environment, LogLine, Project, QueueState, Settings, Source, TaskState, UpdateState } from '@shared/types'
 import { parseYouTubeId, watchUrl } from '@shared/youtube'
 import { api } from './lib/api'
@@ -21,6 +21,7 @@ export type ModalState =
   | { type: 'clip'; projectId: string; sourceId: string; clipId: string }
   | { type: 'shift'; projectId: string; sourceId: string }
   | { type: 'whatsNew' }
+  | { type: 'aiMemory' }
   | {
       type: 'confirm'
       title: string
@@ -47,6 +48,11 @@ interface State {
   /** За videoId. null: розбору ще не було. */
   analyses: Record<string, Analysis | null>
   analysisRuns: Record<string, AnalysisRun>
+  memory: AiMemory
+  /** Відео, чию нарізку відкрито у «Перегляді й відборі». */
+  openCut: string | null
+  /** Те саме, але лише поки перегляд справді на екрані: панель унизу тоді інша. */
+  reviewing: string | null
   /** Збільшується, коли таймкоди змінив інструмент, а не набір у полі: поле тоді перечитує текст. */
   timecodeRevision: Record<string, number>
   checking: boolean
@@ -73,6 +79,9 @@ export const useStore = create<State>(() => ({
   ai: { accounts: [], main: null, second: null },
   analyses: {},
   analysisRuns: {},
+  memory: { enabled: true, rules: [], examples: [] },
+  openCut: null,
+  reviewing: null,
   timecodeRevision: {},
   checking: false,
   modal: null,
@@ -149,11 +158,14 @@ export async function updateSettings(patch: Partial<Settings>): Promise<void> {
   if (settings.language !== previous) void checkEnvironment()
 }
 
+/** Поле таймкодів перечитає текст, який змінив не набір. */
+const refreshTimecodes = (sourceId: string): void => set((s) => ({ timecodeRevision: { ...s.timecodeRevision, [sourceId]: (s.timecodeRevision[sourceId] ?? 0) + 1 } }))
+
 /** Змінює таймкоди інструментом і оновлює текст у полі. */
 export function editTimecodes(projectId: string, source: Source, edit: (text: string) => string): Promise<boolean> {
   return attempt(async () => {
     await api.updateSource(projectId, source.id, { timecodes: edit(source.timecodes) })
-    set((s) => ({ timecodeRevision: { ...s.timecodeRevision, [source.id]: (s.timecodeRevision[source.id] ?? 0) + 1 } }))
+    refreshTimecodes(source.id)
   })
 }
 
@@ -173,6 +185,16 @@ export async function startDownloads(project: Project, mode: 'missing' | 'all'):
   await attempt(async () => {
     const count = await api.startDownloads(project.id, mode)
     if (!count) toast(t('Немає кліпів для завантаження'), 'info')
+  })
+}
+
+/** Єдина дія, після якої кліпи з нарізки починають качатися у вибраній якості. */
+export function approveCut(projectId: string, sourceId: string): Promise<boolean> {
+  return attempt(async () => {
+    const count = await api.approveCut(projectId, sourceId)
+    refreshTimecodes(sourceId)
+    set({ openCut: null })
+    toast(count ? t('Нарізку затверджено. Качаємо кліпів: {0}', count) : t('Усі кліпи цієї нарізки вже скачано'))
   })
 }
 
@@ -211,6 +233,9 @@ function handleEvent(event: AppEvent): void {
       break
     case 'analysisRun':
       set((s) => ({ analysisRuns: { ...s.analysisRuns, [event.run.videoId]: event.run } }))
+      break
+    case 'memory':
+      set({ memory: event.memory })
       break
     case 'update':
       set({ update: event.update })

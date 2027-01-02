@@ -66,7 +66,10 @@ export function Modal({
   const titleId = useId()
   useEffect(() => {
     const dialog = ref.current
-    if (dialog && !dialog.open) dialog.showModal()
+    if (!dialog || dialog.open) return
+    dialog.showModal()
+    // Саме вікно віддає фокус кнопці «Закрити», а autoFocus спрацьовує ще до його появи.
+    dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus()
   }, [])
   return (
     <dialog

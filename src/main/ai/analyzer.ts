@@ -1,22 +1,26 @@
 import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { ANALYSIS_VERSION, type Analysis, type AnalysisParams, type AnalysisRun, type AnalysisStage, type PhotoMatch, type Shot, type Verdict } from '@shared/ai'
+import { ANALYSIS_VERSION, type Analysis, type AnalysisParams, type AnalysisRun, type AnalysisStage, type Calibration, type Cut, type Mark, type MemoryExample, type PhotoMatch, type Shot, type Verdict } from '@shared/ai'
+import { evaluate, expectedFrom } from '@shared/ai-eval'
 import { carKey, DEFAULT_FILTER, filterMoments, groupCars, isUsable, resolveKey } from '@shared/ai-filter'
 import { locale, t } from '@shared/i18n'
+import { MIN_CLIP_MS } from '@shared/cut'
 import type { AppEvent, CookiesBrowser, LogLine, Settings } from '@shared/types'
 import { watchUrl } from '@shared/youtube'
-import { writeFileAtomic } from '../json-file'
+import { renameWithRetry, writeFileAtomic } from '../json-file'
 import { buildProbeArgs, createProgressReader, parseProbe } from '../services/ffmpeg'
 import { Job, JobCancelled } from '../services/job'
 import type { RunOptions } from '../services/process'
 import { buildProxyArgs, explainError, explainFfmpegError, isProgressLine, parseProgress } from '../services/ytdlp'
 import { ffmpegCommand, ffprobeCommand, ytDlpCommand } from '../tools'
 import { badgeText, gridFor, renderBadges } from './badges'
+import { duplicates } from './cars'
 import type { AiClient } from './client'
-import { agrees, mergePrompt, photoPrompt, reviewLabel, reviewPrompt, sheetPrompt, SYSTEM, type Tile } from './prompts'
+import type { MemoryStore } from './memory'
+import { agrees, lesson, mergePrompt, photoPrompt, reviewLabel, reviewPrompt, sheetPrompt, type Tile } from './prompts'
 import { AiError, type Credentials, type VisionRequest } from './providers'
 import { AUDIO_FILES, buildAnalyzeArgs, buildShots, frameTimes, LIGHT_FILE, MOTION_FILE, planSheets } from './scenes'
-import { applyMerges, MERGE_SCHEMA, parseMerges, parsePhotoMatch, parseVerdicts, PHOTO_SCHEMA, slug, VERDICT_SCHEMA } from './schema'
+import { applyMerges, type Merge, MERGE_SCHEMA, parseMerges, parsePhotoMatch, parseVerdicts, PHOTO_SCHEMA, slug, VERDICT_SCHEMA } from './schema'
 import { buildKeyframeArgs, buildPhotoArgs, buildSheetArgs } from './sheets'
 
 const KEEP = 20
@@ -25,21 +29,34 @@ const REVIEW_BATCH = 8
 const REVIEW_LIMIT = 32
 const REVIEW_TOP = 12
 const SURE = 0.75
+const MAX_UNDO = 100
+/** Менше позначок дали б випадкові відсотки. */
+export const MIN_MARKED = 6
 
 interface Deps {
   dir: string
   settings: () => Settings
   client: AiClient
   credentials: (role: 'main' | 'second') => Promise<Credentials>
+  memory: MemoryStore
+  /** Зменшений JPEG у base64 для пам'яті правок. */
+  thumb: (path: string) => Promise<string | null>
   emit: (event: AppEvent) => void
   log: (line: LogLine) => void
+}
+
+/** Стан до правки: лише те, чого вона торкнулася. */
+interface Undo {
+  cut?: Cut | null
+  shots: Map<number, Pick<Shot, 'mark' | 'manualKey'>>
+  examples: MemoryExample[]
 }
 
 export interface StartInput {
   videoId: string
   cookies: CookiesBrowser
   params: AnalysisParams
-  /** Забути попередній розбір і почати спочатку. */
+  /** Перепитати ШІ про все відео. Рішення людини й легка копія лишаються. */
   fresh: boolean
 }
 
@@ -57,6 +74,9 @@ export class Analyzer {
   private active: Active | null = null
   private readonly cache = new Map<string, Analysis>()
   private readonly states = new Map<string, AnalysisRun>()
+  private readonly history = new Map<string, Undo[]>()
+  private writing: Promise<void> = Promise.resolve()
+  private editing: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly deps: Deps) {}
 
@@ -73,6 +93,19 @@ export class Analyzer {
     return Number.isInteger(shotId) && Number.isInteger(index) ? join(this.folder(videoId), `kf_${shotId}_${index}.jpg`) : null
   }
 
+  /** Шлях до легкої копії. Розбір уже в пам'яті: без нього інтерфейс цієї адреси не знає. */
+  proxyPath(videoId: string): string | null {
+    const file = this.cache.get(videoId)?.proxy?.file
+    return file ? join(this.folder(videoId), file) : null
+  }
+
+  private async findProxy(videoId: string): Promise<{ file: string; bytes: number } | null> {
+    const names = await readdir(this.folder(videoId)).catch(() => [])
+    const file = names.find((name) => name.startsWith(`ai_proxy_${videoId}.`) && !name.endsWith('.part'))
+    const info = file && (await stat(join(this.folder(videoId), file)).catch(() => null))
+    return file && info ? { file, bytes: info.size } : null
+  }
+
   runs(): AnalysisRun[] {
     return [...this.states.values()]
   }
@@ -80,6 +113,12 @@ export class Analyzer {
   /** Завершується разом із поточним розбором. */
   async settled(): Promise<void> {
     await this.active?.result
+  }
+
+  /** Усі правки людини вже на диску. */
+  async flush(): Promise<void> {
+    await this.editing.catch(() => {})
+    await this.writing
   }
 
   async load(videoId: string): Promise<Analysis | null> {
@@ -90,8 +129,10 @@ export class Analyzer {
       const data = JSON.parse(await readFile(path, 'utf8')) as Analysis
       // Старий формат тихо забуваємо: його однаково довелося б рахувати заново.
       if (data.version !== ANALYSIS_VERSION || data.videoId !== videoId || !Array.isArray(data.shots)) return null
-      this.cache.set(videoId, data)
-      return data
+      // Розбори з 1.6 не мають позначок, нарізки й копії.
+      const analysis: Analysis = { ...data, cut: data.cut ?? null, proxy: await this.findProxy(videoId), shots: data.shots.map((s) => ({ ...s, mark: s.mark ?? null })) }
+      // Поки читали файл, інший виклик міг уже щось змінити.
+      return this.cache.get(videoId) ?? (this.cache.set(videoId, analysis), analysis)
     } catch {
       return null
     }
@@ -101,7 +142,22 @@ export class Analyzer {
     // Дані вже показано, навіть якщо запис на диск зараз не вдасться.
     this.cache.set(analysis.videoId, analysis)
     this.deps.emit({ type: 'analysis', analysis })
-    await writeFileAtomic(join(this.folder(analysis.videoId), 'analysis.json'), JSON.stringify(analysis))
+    // По черзі: розбір і правки людини пишуть той самий файл одночасно.
+    const write = this.writing.then(async () => {
+      const latest = this.cache.get(analysis.videoId)
+      if (latest) await writeFileAtomic(join(this.folder(latest.videoId), 'analysis.json'), JSON.stringify(latest))
+    })
+    this.writing = write.catch(() => {})
+    await write
+  }
+
+  /** Змінює найсвіжіший стан: поки модель думала, людина могла щось позначити. */
+  private async update(videoId: string, change: (analysis: Analysis) => Analysis): Promise<Analysis> {
+    const current = await this.load(videoId)
+    if (!current) throw new Error(t('Розбір цього відео не знайдено'))
+    const next = change(current)
+    await this.save(next)
+    return next
   }
 
   private report(videoId: string, patch: Partial<AnalysisRun>): void {
@@ -174,35 +230,193 @@ export class Analyzer {
 
   async clear(videoId: string): Promise<void> {
     if (this.active?.videoId === videoId) await this.stop()
+    await this.flush()
     this.cache.delete(videoId)
     this.states.delete(videoId)
+    this.history.delete(videoId)
     await rm(this.folder(videoId), { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
   }
 
-  /** Прибирає проксі й сітки після аварійного завершення та найстаріші розбори. */
+  /** Прибирає залишки після аварійного завершення та найстаріші розбори. Копії, які ще не затвердили, не чіпає. */
   async prune(): Promise<void> {
     const names = (await readdir(this.deps.dir).catch(() => [])).filter((name) => /^[\w-]{11}$/.test(name) && name !== this.active?.videoId)
     for (const name of names) await rm(this.temp(name), { recursive: true, force: true }).catch(() => {})
     const dated = await Promise.all(names.map(async (name) => ({ name, time: (await stat(join(this.deps.dir, name, 'analysis.json')).catch(() => null))?.mtimeMs ?? 0 })))
-    for (const { name } of dated.sort((a, b) => b.time - a.time).slice(KEEP)) await rm(this.folder(name), { recursive: true, force: true }).catch(() => {})
+    for (const [index, { name, time }] of dated.sort((a, b) => b.time - a.time).entries()) {
+      if (time && (index < KEEP || (await this.findProxy(name)))) continue
+      this.cache.delete(name)
+      await rm(this.folder(name), { recursive: true, force: true }).catch(() => {})
+    }
   }
 
-  async assign(videoId: string, shotIds: number[], target: { key: string } | { label: string } | null): Promise<void> {
-    const analysis = await this.load(videoId)
-    if (!analysis) throw new Error(t('Розбір цього відео не знайдено'))
-    let { cars } = analysis
-    let key: string | null = null
-    if (target && 'key' in target) {
-      key = resolveKey(analysis.aliases, target.key)
-      if (!cars.some((c) => c.key === key)) throw new Error(t('Розбір цього відео не знайдено'))
-    } else if (target) {
-      const label = target.label.replace(/\s+/g, ' ').trim().slice(0, 60)
-      if (!slug(label)) throw new Error(t('Впишіть назву машини'))
-      const existing = cars.find((c) => c.label.toLowerCase() === label.toLowerCase())
-      key = existing?.key ?? `manual_${slug(label)}`
-      if (!existing) cars = [...cars, { key, label, model: label, color: '' }]
+  // ---------- Легка копія ----------
+
+  /** Завантажує копію знову. Запитів до ШІ не робить. */
+  async fetchProxy(videoId: string, cookies: CookiesBrowser): Promise<void> {
+    if (this.active) throw new Error(t('Дочекайтеся завершення розбору'))
+    if (!(await this.load(videoId))) throw new Error(t('Розбір цього відео не знайдено'))
+    await this.run(videoId, async (active) => {
+      const proxy = await this.download(active, cookies)
+      await this.update(videoId, (a) => ({ ...a, proxy }))
+    })
+  }
+
+  async dropProxy(videoId: string): Promise<void> {
+    const proxy = await this.findProxy(videoId)
+    if (proxy) await rm(join(this.folder(videoId), proxy.file), { force: true, maxRetries: 10, retryDelay: 150 })
+    if ((await this.load(videoId))?.proxy) await this.update(videoId, (a) => ({ ...a, proxy: null }))
+  }
+
+  private async proxies(): Promise<{ videoId: string; bytes: number }[]> {
+    const names = (await readdir(this.deps.dir).catch(() => [])).filter((name) => /^[\w-]{11}$/.test(name))
+    const found = await Promise.all(names.map(async (videoId) => ({ videoId, bytes: (await this.findProxy(videoId))?.bytes ?? 0 })))
+    return found.filter((item) => item.bytes > 0)
+  }
+
+  async storage(): Promise<{ videos: number; bytes: number }> {
+    const found = await this.proxies()
+    return { videos: found.length, bytes: found.reduce((sum, item) => sum + item.bytes, 0) }
+  }
+
+  async clearProxies(): Promise<void> {
+    for (const { videoId } of await this.proxies()) if (videoId !== this.active?.videoId) await this.dropProxy(videoId)
+  }
+
+  /** Копію можна прибрати, щойно кожен затверджений кліп лежить на диску. */
+  async release(videoId: string, downloaded: ReadonlySet<string>): Promise<void> {
+    const approved = (await this.load(videoId))?.cut?.approved
+    if (approved?.length && approved.every((id) => downloaded.has(id))) await this.dropProxy(videoId)
+  }
+
+  // ---------- Правки людини ----------
+
+  /** Правки йдуть строго одна за одною, інакше «Скасувати» могло б випередити запис прикладу. */
+  private edit<T>(videoId: string, work: (analysis: Analysis) => Promise<T>): Promise<T> {
+    const result = this.editing.then(async () => {
+      const analysis = await this.load(videoId)
+      if (!analysis) throw new Error(t('Розбір цього відео не знайдено'))
+      return work(analysis)
+    })
+    this.editing = result.catch(() => {})
+    return result
+  }
+
+  private remember(analysis: Analysis, shotIds: number[], cut?: Cut | null): void {
+    const own = new Set(shotIds.flatMap((id) => [exampleId(analysis.videoId, id, 'mark'), exampleId(analysis.videoId, id, 'car')]))
+    const entry: Undo = {
+      shots: new Map(analysis.shots.filter((s) => shotIds.includes(s.id)).map(({ id, mark, manualKey }) => [id, { mark, manualKey }])),
+      examples: this.deps.memory.state().examples.filter((e) => own.has(e.id)),
+      ...(cut === undefined ? {} : { cut })
     }
-    await this.save({ ...analysis, cars, shots: analysis.shots.map((s) => (shotIds.includes(s.id) ? { ...s, manualKey: key } : s)) })
+    this.history.set(analysis.videoId, [...(this.history.get(analysis.videoId) ?? []), entry].slice(-MAX_UNDO))
+  }
+
+  private async learn(analysis: Analysis, shotIds: number[], type: 'mark' | 'car', kind: MemoryExample['kind'] | null, over: Partial<MemoryExample> = {}): Promise<void> {
+    const { memory, thumb } = this.deps
+    memory.remove(shotIds.map((id) => exampleId(analysis.videoId, id, type)))
+    // З об'єднаного відрізка досить одного прикладу.
+    const lead = analysis.shots.filter((s) => shotIds.includes(s.id) && s.verdict).sort((a, b) => b.verdict!.hypeScore - a.verdict!.hypeScore)[0]
+    if (!kind || !lead || !memory.state().enabled) return
+    const verdict = lead.verdict!
+    const frame = lead.keyframes ? this.keyframePath(analysis.videoId, lead.id, Math.floor((lead.keyframes - 1) / 2)) : null
+    memory.put({
+      id: exampleId(analysis.videoId, lead.id, type),
+      at: Date.now(),
+      videoId: analysis.videoId,
+      shotId: lead.id,
+      kind,
+      reason: null,
+      aiCar: verdict.primaryCar ? verdict.primaryCar.makeModelGuess || verdict.primaryCar.label : '',
+      shotType: verdict.shotType,
+      angle: verdict.angle,
+      hypeScore: verdict.hypeScore,
+      note: verdict.shortNote,
+      car: '',
+      crop: frame && (await thumb(frame).catch(() => null)),
+      ...over
+    })
+  }
+
+  /** Залишити, похвалити чи викинути кадр. Оцінка й причина стають прикладом для наступних розборів. */
+  mark(videoId: string, shotIds: number[], mark: Mark | null): Promise<void> {
+    return this.edit(videoId, async (analysis) => {
+      const touched = analysis.shots.filter((s) => shotIds.includes(s.id))
+      if (!touched.length) return
+      // Причину дописують після викидання: для «Скасувати» це одна дія.
+      const onlyReason = mark?.kind === 'dropped' && touched.every((s) => s.mark?.kind === 'dropped')
+      if (!onlyReason) this.remember(analysis, shotIds)
+      const next = await this.update(videoId, (a) => ({ ...a, cut: reopened(a.cut), shots: a.shots.map((s) => (shotIds.includes(s.id) ? { ...s, mark } : s)) }))
+      const kind = mark?.kind === 'top' ? 'top' : mark?.kind === 'dropped' && mark.reason ? 'dropped' : null
+      await this.learn(next, shotIds, 'mark', kind, { reason: mark?.reason ?? null })
+    })
+  }
+
+  assign(videoId: string, shotIds: number[], target: { key: string } | { label: string } | null): Promise<void> {
+    return this.edit(videoId, async (analysis) => {
+      let { cars } = analysis
+      let key: string | null = null
+      if (target && 'key' in target) {
+        key = resolveKey(analysis.aliases, target.key)
+        if (!cars.some((c) => c.key === key)) throw new Error(t('Розбір цього відео не знайдено'))
+      } else if (target) {
+        const label = target.label.replace(/\s+/g, ' ').trim().slice(0, 60)
+        if (!slug(label)) throw new Error(t('Впишіть назву машини'))
+        const existing = cars.find((c) => c.label.toLowerCase() === label.toLowerCase())
+        key = existing?.key ?? `manual_${slug(label)}`
+        if (!existing) cars = [...cars, { key, label, model: label, color: '' }]
+      }
+      this.remember(analysis, shotIds)
+      const next = await this.update(videoId, (a) => ({ ...a, cars, shots: a.shots.map((s) => (shotIds.includes(s.id) ? { ...s, manualKey: key } : s)) }))
+      const wrong = next.shots.some((s) => shotIds.includes(s.id) && key !== null && resolveKey(next.aliases, s.verdict?.primaryCar?.clusterKey ?? '') !== key)
+      const car = cars.find((c) => c.key === key)
+      await this.learn(next, shotIds, 'car', wrong ? 'car' : null, { car: car ? car.model || car.label : '' })
+    })
+  }
+
+  /** Нова нарізка для перегляду. Старі кроки з межами до неї вже не стосуються. */
+  setCut(videoId: string, cut: Cut): Promise<void> {
+    return this.edit(videoId, async (analysis) => {
+      const known = new Set(analysis.shots.map((s) => s.id))
+      const clips = cut.clips.filter((c) => c.shotIds.length && c.shotIds.every((id) => known.has(id)) && c.startMs < c.endMs)
+      this.history.set(videoId, (this.history.get(videoId) ?? []).filter((entry) => entry.cut === undefined))
+      await this.update(videoId, (a) => ({ ...a, cut: { clips, trims: a.cut?.trims ?? {}, approved: null } }))
+    })
+  }
+
+  trimClip(videoId: string, clipId: string, startMs: number, endMs: number): Promise<void> {
+    return this.edit(videoId, async (analysis) => {
+      const clip = analysis.cut?.clips.find((c) => c.id === clipId)
+      if (!clip) return
+      const range = { startMs: Math.max(0, startMs), endMs: Math.min(analysis.durationMs, endMs) }
+      if (!(range.endMs - range.startMs >= MIN_CLIP_MS) || (range.startMs === clip.startMs && range.endMs === clip.endMs)) return
+      this.remember(analysis, [], analysis.cut)
+      await this.update(videoId, (a) => ({
+        ...a,
+        cut: a.cut && { clips: a.cut.clips.map((c) => (c.id === clipId ? { ...c, ...range } : c)), trims: { ...a.cut.trims, [clipId]: range }, approved: null }
+      }))
+    })
+  }
+
+  /** Скасовує останню правку разом із прикладом у пам'яті. Повертає кадри, яких вона торкалася. */
+  undo(videoId: string): Promise<number[] | null> {
+    return this.edit(videoId, async () => {
+      const entry = this.history.get(videoId)?.pop()
+      if (!entry) return null
+      const { shots, examples, cut } = entry
+      await this.update(videoId, (a) => ({
+        ...a,
+        cut: cut === undefined ? reopened(a.cut) : cut,
+        shots: a.shots.map((s) => ({ ...s, ...shots.get(s.id) }))
+      }))
+      const { memory } = this.deps
+      memory.remove([...shots.keys()].flatMap((id) => [exampleId(videoId, id, 'mark'), exampleId(videoId, id, 'car')]))
+      for (const example of examples) memory.put(example)
+      return [...shots.keys()]
+    })
+  }
+
+  approve(videoId: string, ids: string[]): Promise<void> {
+    return this.edit(videoId, async () => void (await this.update(videoId, (a) => ({ ...a, cut: a.cut && { ...a.cut, approved: ids } }))))
   }
 
   // ---------- Етапи ----------
@@ -210,18 +424,16 @@ export class Analyzer {
   private async analyze(active: Active, { videoId, cookies, params, fresh }: StartInput): Promise<void> {
     // Без ключа качати відео немає сенсу.
     await this.deps.credentials('main')
-    let analysis = fresh ? null : await this.load(videoId)
-    if (!analysis || analysis.params.sceneThreshold !== params.sceneThreshold) {
-      analysis = await this.prepare(active, cookies, params)
-    } else {
-      await utimes(join(this.folder(videoId), 'analysis.json'), new Date(), new Date()).catch(() => {})
-      analysis = { ...analysis, params }
-    }
+    const saved = await this.load(videoId)
+    if (!saved || saved.params.sceneThreshold !== params.sceneThreshold) await this.prepare(active, cookies, params)
+    else if (fresh) await this.update(videoId, forget)
+    await utimes(join(this.folder(videoId), 'analysis.json'), new Date(), new Date()).catch(() => {})
+    let analysis = await this.update(videoId, (a) => ({ ...a, params }))
     await mkdir(this.temp(videoId), { recursive: true })
     analysis = await this.look(active, analysis)
     analysis = await this.mergeCars(active, analysis)
     if (params.review) analysis = await this.review(active, analysis)
-    await this.save({ ...analysis, finished: true })
+    analysis = await this.update(videoId, (a) => ({ ...a, finished: true }))
     this.info(t('Розбір завершено: машин {0}, придатних кадрів {1}', groupCars(analysis).length, analysis.shots.filter(isUsable).length))
     void this.prune()
   }
@@ -235,14 +447,13 @@ export class Analyzer {
     throw new Error(`${tool}: ${explainFfmpegError(result.lines).message}`)
   }
 
-  /** Етап 1: легка копія, сцени, звук, рух і ключові кадри. Нічого не надсилає в мережу, крім запиту до YouTube. */
-  private async prepare(active: Active, cookies: CookiesBrowser, params: AnalysisParams): Promise<Analysis> {
+  /** Завантажує копію у тимчасову папку й лише готовою переносить на місце. */
+  private async download(active: Active, cookies: CookiesBrowser): Promise<{ file: string; bytes: number }> {
     const { videoId } = active
-    await rm(this.folder(videoId), { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
-    this.cache.delete(videoId)
+    const existing = await this.findProxy(videoId)
+    if (existing) return existing
     const temp = this.temp(videoId)
     await mkdir(temp, { recursive: true })
-
     this.stage(videoId, 'proxy', 0, 100)
     const name = `ai_proxy_${videoId}`
     let stream = 0
@@ -261,7 +472,24 @@ export class Analyzer {
     })
     const file = (await readdir(temp)).find((n) => n.startsWith(`${name}.`) && !n.endsWith('.part'))
     if (!file) throw new VideoError(t('yt-dlp завершився, але файл не створено. Подробиці в лозі'))
-    const proxy = join(temp, file)
+    await renameWithRetry(join(temp, file), join(this.folder(videoId), file))
+    return (await this.findProxy(videoId))!
+  }
+
+  /** Етап 1: легка копія, сцени, звук, рух і ключові кадри. Нічого не надсилає в мережу, крім запиту до YouTube. */
+  private async prepare(active: Active, cookies: CookiesBrowser, params: AnalysisParams): Promise<void> {
+    const { videoId } = active
+    // Готову копію використовуємо знову, решту старого розбору прибираємо.
+    const keep = (await this.findProxy(videoId))?.file
+    for (const name of await readdir(this.folder(videoId)).catch(() => [])) {
+      if (name !== keep) await rm(join(this.folder(videoId), name), { recursive: true, force: true, maxRetries: 10, retryDelay: 150 })
+    }
+    this.cache.delete(videoId)
+    this.history.delete(videoId)
+    const temp = this.temp(videoId)
+    await mkdir(temp, { recursive: true })
+    const saved = await this.download(active, cookies)
+    const proxy = join(this.folder(videoId), saved.file)
 
     const probe = parseProbe((await this.exec(active, 'ffprobe', buildProbeArgs(proxy), { captureStdout: true })).stdout)
     if (!probe?.durationMs) throw new VideoError(t('Файл пошкоджений або не містить відео'))
@@ -290,13 +518,10 @@ export class Analyzer {
       this.stage(videoId, 'frames', i, frames.length)
       await this.exec(active, 'ffmpeg', buildKeyframeArgs(proxy, frames.slice(i, i + FRAMES_PER_RUN)))
     }
-    // Копія більше не потрібна: далі працюємо лише з кадрами.
-    await rm(proxy, { force: true, maxRetries: 10, retryDelay: 150 })
-
-    const saved = new Set(await readdir(this.folder(videoId)))
+    const files = new Set(await readdir(this.folder(videoId)))
     const ready = shots.map((shot) => {
       let keyframes = 0
-      while (saved.has(`kf_${shot.id}_${keyframes}.jpg`)) keyframes++
+      while (files.has(`kf_${shot.id}_${keyframes}.jpg`)) keyframes++
       return { ...shot, keyframes }
     })
     const vertical = media.height > media.width
@@ -317,16 +542,19 @@ export class Analyzer {
       aliases: {},
       merged: false,
       reviewed: [],
-      finished: false
+      finished: false,
+      cut: null,
+      proxy: saved
     }
     await this.save(analysis)
     this.info(t('Сцен: {0}, сіток кадрів: {1}', shots.length, sheets.length))
-    return analysis
   }
 
-  private async ask(active: Active, role: 'main' | 'second', what: string, request: Omit<VisionRequest, 'system'>): Promise<string> {
+  /** hints: чи показувати моделі її минулі помилки картинками. skip: приклади, які б підказали відповідь. */
+  private async ask(active: Active, role: 'main' | 'second', what: string, request: Omit<VisionRequest, 'system'>, { hints = false, skip }: { hints?: boolean; skip?: ReadonlySet<string> } = {}): Promise<string> {
     const started = Date.now()
-    const { text, model } = await this.deps.client.ask(await this.deps.credentials(role), { system: SYSTEM, ...request }, active.abort.signal)
+    const { system, images } = lesson(this.deps.memory.state(), this.cache.get(active.videoId)?.cars ?? [], skip)
+    const { text, model } = await this.deps.client.ask(await this.deps.credentials(role), { ...request, system, images: [...(hints ? images : []), ...request.images] }, active.abort.signal)
     this.info(`${what}: ${model}, ${t('{0} с', ((Date.now() - started) / 1000).toFixed(1))}`)
     return text
   }
@@ -360,15 +588,13 @@ export class Analyzer {
           images: [{ label: 'Contact sheet:', data: await this.buildSheet(active, `sheet_${sheet}`, tiles, analysis.vertical) }],
           name: 'shots',
           schema: VERDICT_SCHEMA
-        })
+        }, { hints: true })
         for (const [id, verdict] of parseVerdicts(text, wanted.map((s) => s.id))) found.set(id, verdict)
       }
       if (!found.size && !analysis.shots.some((s) => s.verdict)) {
         throw new AiError('model', t('Модель не дала зрозумілої відповіді. Спробуйте ще раз або змініть сервіс у розширених налаштуваннях'))
       }
-      analysis = applyVerdicts(analysis, found)
-      analysis = { ...analysis, doneSheets: [...analysis.doneSheets, sheet] }
-      await this.save(analysis)
+      analysis = await this.update(active.videoId, (a) => ({ ...applyVerdicts(a, found), doneSheets: [...a.doneSheets, sheet] }))
     }
     return analysis
   }
@@ -376,19 +602,21 @@ export class Analyzer {
   /** Один текстовий запит, який зводить докупи різні назви тієї самої машини. */
   private async mergeCars(active: Active, analysis: Analysis): Promise<Analysis> {
     if (analysis.merged) return analysis
-    let next: Analysis = { ...analysis, merged: true }
-    if (analysis.cars.length > 1) {
+    // Очевидне зводимо самі: часто після цього й питати вже нічого.
+    const clean = await this.update(active.videoId, mergeDuplicates)
+    const asked = clean.cars.filter((c) => !c.key.startsWith('manual_'))
+    let merges: Merge[] = []
+    if (asked.length > 1) {
       this.stage(active.videoId, 'merge')
       const text = await this.ask(active, 'main', t('об’єднання груп'), {
-        prompt: mergePrompt(analysis.cars, analysis.shots, (shot) => carKey(analysis, shot), this.deps.settings().language),
+        prompt: mergePrompt(asked, clean.shots, (shot) => carKey(clean, shot), this.deps.settings().language),
         images: [],
         name: 'merges',
         schema: MERGE_SCHEMA
       })
-      next = { ...next, ...applyMerges(analysis.cars, analysis.aliases, parseMerges(text) ?? []) }
+      merges = parseMerges(text) ?? []
     }
-    await this.save(next)
-    return next
+    return this.update(active.videoId, (a) => ({ ...a, ...applyMerges(a.cars, a.aliases, merges), merged: true }))
   }
 
   /** Друга перевірка великими окремими кадрами: лише спірне й кандидати в топ. */
@@ -405,15 +633,14 @@ export class Analyzer {
         images,
         name: 'shots',
         schema: VERDICT_SCHEMA
-      })
+      }, { hints: true })
       const found = parseVerdicts(text, batch.map((s) => s.id))
       const { aliases } = analysis
       const before = new Map(batch.map((s) => [s.id, s.verdict]))
-      analysis = applyVerdicts(analysis, found)
-      analysis = {
-        ...analysis,
-        reviewed: [...analysis.reviewed, ...batch.map((s) => s.id)],
-        shots: analysis.shots.map((shot) => {
+      analysis = await this.update(active.videoId, (a) => ({
+        ...applyVerdicts(a, found),
+        reviewed: [...a.reviewed, ...batch.map((s) => s.id)],
+        shots: applyVerdicts(a, found).shots.map((shot) => {
           const next = found.get(shot.id)
           if (!next) return shot
           const previous = before.get(shot.id)
@@ -421,10 +648,48 @@ export class Analyzer {
           const sure = !next.primaryCar || next.primaryCar.confidence >= SURE
           return { ...shot, review: same && sure ? 'confirmed' : 'doubt' }
         })
-      }
-      await this.save(analysis)
+      }))
     }
-    return analysis
+    // Крупні кадри могли назвати ту саму машину точніше, тобто новим ключем.
+    return this.update(active.videoId, mergeDuplicates)
+  }
+
+  /** Перепитує про кадри, які людина вже оцінила, і порівнює з її рішеннями: одна або дві сітки. */
+  async calibrate(videoId: string): Promise<Calibration> {
+    const analysis = await this.load(videoId)
+    if (!analysis) throw new Error(t('Розбір цього відео не знайдено'))
+    if (this.active) throw new Error(t('Дочекайтеся завершення розбору'))
+    const grid = gridFor(analysis.vertical)
+    const size = grid.cols * grid.rows
+    const marked = new Map(expectedFrom(analysis).map((e) => [e.shotId, e]))
+    const shots = analysis.shots.filter((s) => marked.has(s.id) && s.keyframes).slice(0, size * 2)
+    if (shots.length < MIN_MARKED) throw new Error(t('Спершу оцініть хоча б {0} кадрів: лайк, причина або інша машина', MIN_MARKED))
+    const expected = shots.map((s) => marked.get(s.id)!)
+    // Підказувати відповіді на ці самі кадри було б нечесно.
+    const skip = new Set(shots.flatMap((s) => [exampleId(videoId, s.id, 'mark'), exampleId(videoId, s.id, 'car')]))
+    const keyOf = (v: Verdict): string | null => (v.primaryCar ? resolveKey(analysis.aliases, v.primaryCar.clusterKey) : null)
+    const found = new Map<number, Verdict>()
+    await this.run(videoId, async (active) => {
+      await mkdir(this.temp(videoId), { recursive: true })
+      for (let i = 0; i < shots.length; i += size) {
+        this.stage(videoId, 'calibrate', i / size, Math.ceil(shots.length / size))
+        const tiles = shots.slice(i, i + size).map((shot) => ({ shot: { ...shot, keyframes: 1 }, frame: 0 }))
+        const text = await this.ask(active, 'main', t('калібрування'), {
+          prompt: sheetPrompt(tiles, grid, analysis.cars, this.deps.settings().language),
+          images: [{ label: 'Contact sheet:', data: await this.buildSheet(active, 'sheet_calibrate', tiles, analysis.vertical) }],
+          name: 'shots',
+          schema: VERDICT_SCHEMA
+        }, { hints: true, skip })
+        for (const [id, verdict] of parseVerdicts(text, tiles.map((tile) => tile.shot.id))) found.set(id, verdict)
+      }
+      if (!found.size) throw new AiError('model', t('Модель не дала зрозумілої відповіді. Спробуйте ще раз або змініть сервіс у розширених налаштуваннях'))
+    })
+    await this.settled()
+    const problem = this.states.get(videoId)?.problem
+    if (problem) throw new Error(problem.message)
+    if (!found.size) throw new JobCancelled()
+    const before = new Map(shots.map((s) => [s.id, s.verdict!]))
+    return { shots: shots.length, before: evaluate(expected, before, keyOf), after: evaluate(expected, found, keyOf) }
   }
 
   /** Фото порівнюється зі зразками кожної групи на одній сітці. */
@@ -467,6 +732,31 @@ export class Analyzer {
     if (!match) throw new JobCancelled()
     return match
   }
+}
+
+const exampleId = (videoId: string, shotId: number, type: 'mark' | 'car'): string => `${videoId}-${shotId}-${type}`
+
+/** Після затвердження щось змінили: копія знову потрібна, доки не затвердять ще раз. */
+const reopened = (cut: Cut | null): Cut | null => (cut?.approved ? { ...cut, approved: null } : cut)
+
+/** Забуває відповіді моделі. Позначки, ручні групи й нарізка належать людині, тож лишаються. */
+function forget(analysis: Analysis): Analysis {
+  const manual = new Set(analysis.shots.flatMap((s) => (s.manualKey ? [resolveKey(analysis.aliases, s.manualKey)] : [])))
+  return {
+    ...analysis,
+    doneSheets: [],
+    cars: analysis.cars.filter((c) => manual.has(c.key)),
+    merged: false,
+    reviewed: [],
+    finished: false,
+    shots: analysis.shots.map((s) => ({ ...s, verdict: null, review: null }))
+  }
+}
+
+function mergeDuplicates(analysis: Analysis): Analysis {
+  const used = new Set(analysis.shots.flatMap((s) => carKey(analysis, s) ?? []))
+  const own = analysis.cars.filter((c) => used.has(c.key) && !c.key.startsWith('manual_'))
+  return { ...analysis, ...applyMerges(analysis.cars, analysis.aliases, duplicates(own)) }
 }
 
 /** Додає вердикти й нові машини у словник. */

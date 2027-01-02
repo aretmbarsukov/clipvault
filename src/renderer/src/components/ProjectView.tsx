@@ -1,11 +1,13 @@
 import { t, translate } from '@shared/i18n'
 import { ChevronDown, ChevronRight, CopyPlus, Download, Ellipsis, FolderOpen, Pencil, Plus, RotateCw, Square, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { Analysis } from '@shared/ai'
+import { cutItems, cutSummary } from '@shared/cut'
 import { formatTime, parseTimecodes } from '@shared/timecodes'
 import { QUALITIES, type DownloadOptions, type Project, type ProjectStatus, type Quality } from '@shared/types'
 import { api } from '../lib/api'
 import { allClips, clipsCount, files, formatBytes, formatDate, formatDateTime, STATUS } from '../lib/format'
-import { attempt, openModal, selectProject, startDownloads, useStore } from '../store'
+import { approveCut, attempt, openModal, selectProject, startDownloads, useStore } from '../store'
 import { ClipList } from './ClipList'
 import { describeOptions, OptionsForm } from './Options'
 import { SourceCard } from './SourceCard'
@@ -168,7 +170,7 @@ function OptionsSection({ project, busy }: { project: Project; busy: boolean }):
 const COMPACT = 'field h-7 w-auto cursor-pointer py-0 pr-1.5 pl-2 text-xs disabled:opacity-50'
 
 /** Найчастіші налаштування завжди під рукою. Решта лишається в «Налаштуваннях завантаження». */
-function QuickOptions({ project, disabled }: { project: Project; disabled: boolean }): ReactNode {
+function QuickOptions({ project, disabled, folders = false }: { project: Project; disabled: boolean; folders?: boolean }): ReactNode {
   const { options } = project
   const change = (patch: Partial<DownloadOptions>): void => void attempt(() => api.updateOptions(project.id, patch))
   const ranges = [
@@ -177,7 +179,8 @@ function QuickOptions({ project, disabled }: { project: Project; disabled: boole
   ]
   const toggles = [
     { label: t('Без звуку'), active: options.noAudio, patch: { noAudio: !options.noAudio } },
-    { label: t('Точна порізка'), active: options.precise, patch: { precise: !options.precise } }
+    { label: t('Точна порізка'), active: options.precise, patch: { precise: !options.precise } },
+    ...(folders ? [{ label: t('Підпапки за машиною'), active: options.carFolders, patch: { carFolders: !options.carFolders } }] : [])
   ]
   const button = (active: boolean): string =>
     `h-6 rounded px-2 text-xs transition-colors disabled:opacity-50 ${active ? 'bg-hover text-fg' : 'text-muted enabled:hover:text-fg'}`
@@ -282,6 +285,25 @@ function ActionBar({ project, remaining }: { project: Project; remaining: number
   )
 }
 
+/** Замінює звичайну панель, поки відкрито «Перегляд і відбір»: до цієї кнопки нічого не качається. */
+function ApprovalBar({ project, sourceId, analysis }: { project: Project; sourceId: string; analysis: Analysis }): ReactNode {
+  const { count, totalMs, cars } = cutSummary(cutItems(analysis, 'time'))
+  return (
+    <div className="border-line shrink-0 border-t px-8 py-2.5">
+      <div className="mx-auto max-w-230 space-y-2">
+        <QuickOptions project={project} disabled={false} folders />
+        <div className="flex items-center justify-between gap-4">
+          <p className="min-w-0 tabular-nums" aria-live="polite">
+            {t('Залишено кліпів: {0}', count)}
+            <span className="text-muted">{' · '}{t('Загальна довжина: {0}', formatTime(Math.round(totalMs / 1000) * 1000))}{' · '}{t('Машин: {0}', cars)}</span>
+          </p>
+          <Button kind="primary" icon={Download} disabled={!count} title="Ctrl+Enter" onClick={() => void approveCut(project.id, sourceId)}>{t('Затвердити й скачати ({0})', count)}</Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function TaskBar({ projectId }: { projectId: string }): ReactNode {
   const task = useStore((s) => s.task)
   if (task?.projectId !== projectId) return null
@@ -302,6 +324,8 @@ function TaskBar({ projectId }: { projectId: string }): ReactNode {
 export function ProjectView({ project }: { project: Project }): ReactNode {
   const remaining = useStore((s) => s.queue.remaining[project.id] ?? 0)
   const busy = remaining > 0
+  const reviewed = useStore((s) => project.sources.find((source) => source.id === s.reviewing))
+  const analysis = useStore((s) => (reviewed?.videoId ? s.analyses[reviewed.videoId] : null))
   const clips = useRef<HTMLDivElement>(null)
   const wasBusy = useRef(busy)
   // Після старту показуємо прогрес: зі списком на 30+ таймкодів кліпи лишаються далеко внизу.
@@ -326,7 +350,7 @@ export function ProjectView({ project }: { project: Project }): ReactNode {
         </div>
       </div>
       <TaskBar projectId={project.id} />
-      <ActionBar project={project} remaining={remaining} />
+      {reviewed && analysis && !busy ? <ApprovalBar project={project} sourceId={reviewed.id} analysis={analysis} /> : <ActionBar project={project} remaining={remaining} />}
     </>
   )
 }

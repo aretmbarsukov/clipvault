@@ -1,6 +1,6 @@
 import { t } from '@shared/i18n'
 import { randomUUID } from 'node:crypto'
-import { DEFAULT_PARAMS, type AiProvider, type AnalysisParams } from '@shared/ai'
+import { DEFAULT_PARAMS, REASONS, type AiProvider, type AnalysisParams, type Cut, type Mark } from '@shared/ai'
 import { CODEC_MIME, type CodecSupport } from '@shared/codecs'
 import { parseTimecodes } from '@shared/timecodes'
 import { DEFAULT_OPTIONS, type Clip, type DownloadOptions, type MediaInfo, type Project, type Settings, type Source, type StreamRequest, type VideoMeta } from '@shared/types'
@@ -42,6 +42,7 @@ export function toSettings(value: unknown, base: Settings): Settings {
     encoder: oneOf(raw.encoder, ['auto', 'cpu', 'amf', 'nvenc', 'qsv'], base.encoder),
     markMode: oneOf(raw.markMode, ['player', 'text'], base.markMode),
     previewQuality: oneOf(raw.previewQuality, ['360', '480', '720', '1080'], base.previewQuality),
+    cleanProxy: bool(raw.cleanProxy, base.cleanProxy),
     defaults: toOptions(raw.defaults, base.defaults)
   }
 }
@@ -137,6 +138,21 @@ export function toAnalysisParams(value: unknown): AnalysisParams {
     review: bool(raw.review, DEFAULT_PARAMS.review)
   }
 }
+
+export function toMark(value: unknown): Mark | null {
+  if (!isObject(value)) return null
+  const kind = oneOf(value.kind, ['kept', 'top', 'dropped'], 'kept')
+  return { kind, reason: kind === 'dropped' && REASONS.includes(value.reason as never) ? (value.reason as Mark['reason']) : null }
+}
+
+export const toShotIds = (value: unknown): number[] => (Array.isArray(value) ? value.filter((id): id is number => Number.isInteger(id)) : [])
+
+/** Межі, затверджене й ручні правки веде main, тож із renderer приходить лише склад нарізки. */
+export const toCut = (value: unknown): Cut => ({
+  clips: list(isObject(value) ? value.clips : null).map((c) => ({ id: str(c.id), shotIds: toShotIds(c.shotIds), startMs: num(c.startMs), endMs: num(c.endMs) })),
+  trims: {},
+  approved: null
+})
 
 const isBusy = (clip: Clip): boolean => ['queued', 'downloading', 'converting', 'checking'].includes(clip.status)
 

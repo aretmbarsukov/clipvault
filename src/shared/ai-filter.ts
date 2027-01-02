@@ -74,8 +74,11 @@ export function carOf(analysis: Analysis, shot: Shot): Car | null {
   return analysis.cars.find((c) => c.key === key) ?? { key, label: primary?.label ?? key, model: primary?.makeModelGuess ?? '', color: primary?.color ?? '' }
 }
 
-/** Кадр із машиною і без розмов. Ручна група означає, що машину побачила людина. */
-export const isUsable = (shot: Shot): boolean => !shot.blank && shot.verdict !== null && (shot.verdict.hasCar || shot.manualKey !== null) && !shot.verdict.isTalkingOrVlog
+/** Кадр із машиною і без розмов. Рішення людини важить більше за відповідь моделі. */
+export function isUsable({ blank, verdict, mark, manualKey }: Shot): boolean {
+  if (blank || !verdict || mark?.kind === 'dropped') return false
+  return mark !== null || ((verdict.hasCar || manualKey !== null) && !verdict.isTalkingOrVlog)
+}
 
 const median = (values: number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0
 
@@ -87,7 +90,7 @@ export function loudShots(analysis: Analysis): Set<number> {
   return new Set(audible.filter((s) => s.loudnessDb! >= loudness + 3 || (s.peakDb ?? -90) >= peak + 3 || s.verdict?.shotType === 'exhaust_rev').map((s) => s.id))
 }
 
-export const shotScore = (shot: Shot, loud = false): number => (shot.verdict?.hypeScore ?? 0) * 10 + shot.motionScore * 0.3 + (loud ? 4 : 0)
+export const shotScore = (shot: Shot, loud = false): number => (shot.verdict?.hypeScore ?? 0) * 10 + shot.motionScore * 0.3 + (loud ? 4 : 0) + (shot.mark?.kind === 'top' ? 30 : 0)
 
 /** Наскільки сцена схожа на живий звук мотора. Частка низів тут лише підказка. */
 const engineScore = (shot: Shot): number => (shot.verdict?.shotType === 'exhaust_rev' ? 30 : 0) + (shot.loudnessDb ?? -60) + (shot.lowBandRatio ?? 0) * 10
@@ -187,7 +190,7 @@ function carSlug(car: Car | null): string {
 }
 
 /** Рядки таймкодів з мітками на зразок m3_g80_01_drift. Відрізки, які вже є в тексті, пропускає. */
-export function momentLines(analysis: Analysis, moments: Moment[], text: string): string[] {
+export function momentLines(analysis: Analysis, moments: Pick<Moment, 'startMs' | 'endMs' | 'best'>[], text: string): string[] {
   const { segments } = parseTimecodes(text)
   const taken = new Set(segments.map((s) => s.id))
   const counters = new Map<string, number>()

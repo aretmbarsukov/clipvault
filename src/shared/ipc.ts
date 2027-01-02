@@ -1,4 +1,4 @@
-import type { AiProvider, AiStatus, Analysis, AnalysisParams, PhotoMatch } from './ai'
+import type { AiProvider, AiStatus, Analysis, AnalysisParams, Calibration, Cut, Mark, PhotoMatch } from './ai'
 import type {
   AppEvent,
   AppSnapshot,
@@ -89,6 +89,29 @@ export interface ClipVaultApi {
   /** Просить обрати 1–3 фото. null, якщо вікно вибору закрили. */
   findCarByPhoto(videoId: string): PhotoMatch | null
 
+  /** Залишити, похвалити чи викинути кадри. null знімає позначку. Причина й лайк ідуть у пам'ять ШІ. */
+  markShots(videoId: string, shotIds: number[], mark: Mark | null): void
+  setCut(videoId: string, cut: Cut): void
+  trimClip(videoId: string, clipId: string, startMs: number, endMs: number): void
+  /** Кадри, яких торкалася скасована дія. null: скасовувати нічого. */
+  undoEdit(videoId: string): number[] | null
+  /** Переносить залишені кліпи в таймкоди й ставить у чергу лише їх. Повертає, скільки поставлено. */
+  approveCut(projectId: string, sourceId: string): number
+  /** Легка копія для перегляду нарізки, без запитів до ШІ. */
+  fetchProxy(projectId: string, sourceId: string): void
+  dropProxy(videoId: string): void
+  proxyStorage(): { videos: number; bytes: number }
+  clearProxies(): void
+  calibrate(videoId: string): Calibration
+  setMemoryEnabled(enabled: boolean): void
+  /** id: null створює нове правило. */
+  saveRule(rule: { id: string | null; text: string; enabled: boolean }): void
+  forgetMemory(ids: string[]): void
+  /** false, якщо вікно збереження закрили. */
+  exportMemory(): boolean
+  /** Скільки записів додано. null, якщо вікно вибору закрили. */
+  importMemory(): number | null
+
   previewCleanup(projectIds: string[]): CleanupPreview
   cleanup(projectIds: string[], mode: DeleteMode): void
 }
@@ -147,6 +170,21 @@ const channelMap: Record<Channel, true> = {
   clearAnalysis: true,
   assignShots: true,
   findCarByPhoto: true,
+  markShots: true,
+  setCut: true,
+  trimClip: true,
+  undoEdit: true,
+  approveCut: true,
+  fetchProxy: true,
+  dropProxy: true,
+  proxyStorage: true,
+  clearProxies: true,
+  calibrate: true,
+  setMemoryEnabled: true,
+  saveRule: true,
+  forgetMemory: true,
+  exportMemory: true,
+  importMemory: true,
   previewCleanup: true,
   cleanup: true
 }

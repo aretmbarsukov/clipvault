@@ -7,6 +7,8 @@ export const LIGHT_FILE = 'light.txt'
 export const AUDIO_FILES = { all: 'audio_all.txt', low: 'audio_low.txt', mid: 'audio_mid.txt' } as const
 
 const MIN_SHOT_MS = 600
+/** Спалах фар чи стробоскоп: дві різкі зміни поспіль, а картинка до і після та сама. */
+const FLASH_MS = 250
 /** Довший план без склейок ділиться: інакше влог одним кадром дав би один непридатний «момент». */
 const MAX_SHOT_MS = 24_000
 const SILENCE_DB = -55
@@ -81,7 +83,21 @@ export function buildShots(input: SceneInput): Shot[] {
   const audio = input.audio && { all: parseMetadata(input.audio.all), low: parseMetadata(input.audio.low), mid: parseMetadata(input.audio.mid) }
 
   const cuts = motion.filter((frame) => frame.time > 0 && (frame.score ?? 0) >= input.threshold).map((frame) => Math.round(frame.time * 1000))
-  const edges = [0, ...cuts.filter((cut) => cut < input.durationMs), input.durationMs]
+  const isFlash = (from: number, to: number): boolean => {
+    if (to - from > FLASH_MS) return false
+    const before = light.findLast((s) => s.time * 1000 < from)
+    const after = light.find((s) => s.time * 1000 >= to)
+    return [['YAVG', 5], ['UAVG', 2.5], ['VAVG', 2.5]].every(([name, limit]) => {
+      const [a, b] = [before?.[name as string], after?.[name as string]]
+      return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= (limit as number)
+    })
+  }
+  const real: number[] = []
+  for (const cut of cuts.filter((c) => c < input.durationMs)) {
+    if (real.length && isFlash(real.at(-1)!, cut)) real.pop()
+    else real.push(cut)
+  }
+  const edges = [0, ...real, input.durationMs]
   const ranges = edges.slice(1).flatMap((end, i) => {
     const start = edges[i]!
     if (end - start < MIN_SHOT_MS) return []
@@ -132,7 +148,8 @@ export function buildShots(input: SceneInput): Shot[] {
       sheetIndex: null,
       verdict: null,
       review: null,
-      manualKey: null
+      manualKey: null,
+    mark: null
     }
   })
 }
